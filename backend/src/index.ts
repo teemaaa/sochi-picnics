@@ -14,6 +14,8 @@ import { ridesRouter } from './routes/rides.js';
 import { networkingRouter } from './routes/networking.js';
 import { profileRouter } from './routes/profile.js';
 import { adminRouter } from './routes/admin.js';
+import { shopRouter } from './routes/shop.js';
+import { initTelegramBot } from './services/botService.js';
 
 dotenv.config();
 
@@ -53,6 +55,7 @@ app.use('/api/rides', ridesRouter);
 app.use('/api/networking', networkingRouter);
 app.use('/api/profile', profileRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api/shop', shopRouter);
 
 // Serve Frontend dist if built
 const frontendDist = path.resolve(process.cwd(), '../frontend/dist');
@@ -67,9 +70,15 @@ if (distPath) {
   });
 }
 
-app.listen(PORT, () => {
+// Start Server and Telegram Bot
+app.listen(PORT, async () => {
   console.log(`=================================================`);
   console.log(`🚀 Sochi Picnics TMA Backend running on port ${PORT}`);
   console.log(`🌐 API Endpoint: http://localhost:${PORT}/api/health`);
   console.log(`=================================================`);
+
+  // Start Bot in background
+  initTelegramBot().catch(err => {
+    console.error('Bot startup error:', err);
+  });
 });

@@ -8,6 +8,7 @@ import { DashboardView } from './views/DashboardView.js';
 import { CatalogView } from './views/CatalogView.js';
 import { NetworkingView } from './views/NetworkingView.js';
 import { ProfileView } from './views/ProfileView.js';
+import { GamificationView } from './views/GamificationView.js';
 import { AdminView } from './views/AdminView.js';
 import { LocationMapView } from './views/LocationMapView.js';
 import { ChallengesView } from './views/ChallengesView.js';
@@ -42,6 +43,13 @@ export const App: React.FC = () => {
     api.loginTelegram(initData, demoId)
       .then(res => {
         setCurrentUser(res.user);
+
+        // Check if query has startapp=card_<userId>
+        const urlParams = new URLSearchParams(window.location.search);
+        const startapp = urlParams.get('startapp');
+        if (startapp && startapp.startsWith('card_')) {
+          setActiveTab('networking');
+        }
       })
       .catch(err => {
         console.error('Init error:', err);
@@ -146,7 +154,7 @@ export const App: React.FC = () => {
                   setViewMode('catalog');
                 }}
                 onOpenMap={() => setShowMap(true)}
-                onOpenChallenges={() => setShowChallenges(true)}
+                onOpenChallenges={() => setActiveTab('bonuses')}
               />
             ) : (
               <CatalogView
@@ -163,10 +171,9 @@ export const App: React.FC = () => {
         )}
 
         {activeTab === 'bonuses' && (
-          <ProfileView
+          <GamificationView
             user={currentUser}
             onRefreshUser={refreshUser}
-            onEditOnboarding={() => setForceOnboarding(true)}
           />
         )}
 

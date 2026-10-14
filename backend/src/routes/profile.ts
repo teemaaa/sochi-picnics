@@ -108,3 +108,31 @@ profileRouter.put('/update', (req, res) => {
     return res.status(500).json({ error: error.message || 'Failed to update profile' });
   }
 });
+
+// Leave review (+200 PNC bonus)
+profileRouter.post('/leave-review', (req, res) => {
+  try {
+    const userId = req.headers['x-user-id'] || req.body.userId;
+    const { reviewText, rating = 5 } = req.body;
+
+    db.transaction(() => {
+      db.prepare('UPDATE users SET pnc_balance = pnc_balance + 200, xp = xp + 50 WHERE id = ?').run(userId);
+      db.prepare(`
+        INSERT INTO pnc_transactions (user_id, amount, reason, type)
+        VALUES (?, 200, '+200 (Отзыв о пикнике)', 'review')
+      `).run(userId);
+    })();
+
+    const updated = db.prepare('SELECT pnc_balance, xp FROM users WHERE id = ?').get(userId) as any;
+    return res.json({
+      success: true,
+      message: 'Спасибо за отзыв! Вам начислено +200 PNC и +50 XP.',
+      newBalance: updated.pnc_balance,
+      xp: updated.xp,
+    });
+  } catch (error: any) {
+    console.error('Leave review error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to submit review' });
+  }
+});
+

@@ -389,3 +389,47 @@ adminRouter.get('/networking-stats', (_req, res) => {
     return res.status(500).json({ error: error.message || 'Failed to fetch networking stats' });
   }
 });
+
+// 5. Broadcast message to attendees or all residents
+adminRouter.post('/broadcast', async (req, res) => {
+  try {
+    const { text, eventId } = req.body;
+
+    if (!text || !text.trim()) {
+      return res.status(400).json({ error: 'Broadcast text cannot be empty' });
+    }
+
+    let targetTgIds: string[] = [];
+
+    if (eventId) {
+      // Find attendees of this event
+      const attendees = db.prepare(`
+        SELECT DISTINCT u.telegram_id 
+        FROM bookings b
+        JOIN users u ON u.id = b.user_id
+        WHERE b.event_id = ? AND b.payment_status = 'paid' AND u.telegram_id IS NOT NULL
+      `).all(eventId) as any[];
+      targetTgIds = attendees.map(a => a.telegram_id).filter(Boolean);
+    } else {
+      // All residents with telegram_id
+      const allUsers = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL
+      `).all() as any[];
+      targetTgIds = allUsers.map(u => u.telegram_id).filter(Boolean);
+    }
+
+    const { broadcastMessage } = await import('../services/botService.js');
+    const sentCount = await broadcastMessage(targetTgIds, text);
+
+    return res.json({
+      success: true,
+      sentCount,
+      targetCount: targetTgIds.length,
+      message: `Рассылка успешно выполнена! Отправлено: ${sentCount} сообщений.`
+    });
+  } catch (error: any) {
+    console.error('Broadcast error:', error);
+    return res.status(500).json({ error: error.message || 'Failed to send broadcast' });
+  }
+});
+

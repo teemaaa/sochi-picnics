@@ -127,6 +127,25 @@ networkingRouter.post('/match-request', (req, res) => {
       VALUES (?, ?, 'pending')
     `).run(currentUserId, targetUserId);
 
+    // Award +50 XP for networking activity
+    db.prepare('UPDATE users SET xp = xp + 50 WHERE id = ?').run(currentUserId);
+
+    // Bot push notification
+    const requester = db.prepare('SELECT full_name, niche, requests, username FROM users WHERE id = ?').get(currentUserId) as any;
+    const receiver = db.prepare('SELECT telegram_id FROM users WHERE id = ?').get(targetUserId) as any;
+
+    if (receiver && receiver.telegram_id && requester) {
+      import('../services/botService.js').then(({ sendMatchNotification }) => {
+        sendMatchNotification(
+          receiver.telegram_id,
+          requester.full_name,
+          requester.niche || 'Резидент клуба',
+          requester.requests || 'Обмен опытом и нетворкинг',
+          requester.username
+        );
+      });
+    }
+
     return res.json({
       success: true,
       status: 'pending',

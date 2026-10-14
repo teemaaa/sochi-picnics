@@ -133,6 +133,20 @@ ridesRouter.post('/:id/join', (req, res) => {
     })();
 
     const driver = db.prepare('SELECT telegram_id, username, full_name FROM users WHERE id = ?').get(ride.driver_user_id) as any;
+    const passenger = db.prepare('SELECT telegram_id, username, full_name FROM users WHERE id = ?').get(passengerUserId) as any;
+    const event = db.prepare('SELECT title FROM events WHERE id = ?').get(ride.event_id) as any;
+
+    if (driver && driver.telegram_id && passenger) {
+      import('../services/botService.js').then(({ sendRideNotification }) => {
+        sendRideNotification(
+          driver.telegram_id,
+          event?.title || 'Банный пикник',
+          passenger.full_name,
+          passenger.username,
+          ride.seats_available - 1
+        );
+      });
+    }
 
     return res.json({
       success: true,

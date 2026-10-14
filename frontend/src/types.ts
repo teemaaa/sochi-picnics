@@ -22,6 +22,7 @@ export interface User {
   onboarding_completed: number;
   role: 'user' | 'admin';
   created_at?: string;
+  botUsername?: string;
 }
 
 export interface ClubEvent {
@@ -102,4 +103,26 @@ export interface Resident {
   ai_score: number;
   match_reasons: string[];
   is_online: boolean;
+}
+
+export interface ShopItem {
+  id: number;
+  title: string;
+  price_pnc: number;
+  icon: string;
+  category: 'merch' | 'ticket' | 'coupon';
+  description: string;
+  is_available: number;
+}
+
+export interface Achievement {
+  id: string;
+  title: string;
+  icon: string;
+  condition: string;
+  current: number;
+  target: number;
+  isCompleted: boolean;
+  isSecret?: boolean;
+  reward: string;
 }

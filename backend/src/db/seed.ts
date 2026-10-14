@@ -14,6 +14,8 @@ export function seedData() {
     DELETE FROM event_rides;
     DELETE FROM bookings;
     DELETE FROM events;
+    DELETE FROM shop_orders;
+    DELETE FROM shop_items;
     DELETE FROM users;
   `);
 
@@ -390,7 +392,95 @@ export function seedData() {
     VALUES (?, ?, 'accepted')
   `).run(userId1, userId2);
 
-  console.log('✅ Sochi Picnics database seeded successfully!');
+  // 6. Admin User Oleg (@Olegkabakov)
+  insertUser.run({
+    telegram_id: '700001',
+    username: 'Olegkabakov',
+    full_name: 'Олег Кабаков',
+    avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
+    city: 'Сочи',
+    niche: 'Основатель / Управление клубом',
+    requests: 'Масштабирование сообщества, партнерства с премиальными локациями',
+    offers: 'Организация банных пикников, инвестиции, клубный нетворкинг',
+    political_views: 'Лидерство, созидание, развитие',
+    food_preferences: JSON.stringify(['Ем всё', 'Шашлык из баранины']),
+    bath_preferences: 'Люблю жесткий пар с пихтовыми вениками',
+    has_car: 1,
+    car_district: 'Красная Поляна',
+    car_capacity: 4,
+    pnc_balance: 5000,
+    xp: 850,
+    level: 'Бог Дисциплины',
+    is_vip: 1,
+    attendance_streak: 8,
+    onboarding_completed: 1,
+    role: 'admin',
+  });
+
+  // 7. Admin User Backwood (@Backwood_Blunts)
+  insertUser.run({
+    telegram_id: '700002',
+    username: 'Backwood_Blunts',
+    full_name: 'Admin Backwood',
+    avatar_url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=400&q=80',
+    city: 'Красная Поляна',
+    niche: 'Организатор / Координатор',
+    requests: 'Качественные резиденты, синергия проектов',
+    offers: 'Логистика, банные ритуалы, закрытые локации',
+    political_views: 'Свобода, баланс и здоровье',
+    food_preferences: JSON.stringify(['Халяль', 'Мясо на углях']),
+    bath_preferences: 'Контрастный пар и чан',
+    has_car: 1,
+    car_district: 'Центр Сочи',
+    car_capacity: 3,
+    pnc_balance: 5000,
+    xp: 900,
+    level: 'Бог Дисциплины',
+    is_vip: 1,
+    attendance_streak: 10,
+    onboarding_completed: 1,
+    role: 'admin',
+  });
+
+  // Insert Shop Items
+  const insertShopItem = db.prepare(`
+    INSERT INTO shop_items (title, price_pnc, icon, category, description, is_available)
+    VALUES (?, ?, ?, ?, ?, 1)
+  `);
+
+  insertShopItem.run(
+    '🏷 Мерч-брелок клуба',
+    100,
+    '🏷',
+    'merch',
+    'Металлический клубный брелок-пропуск с лазерной гравировкой символики Сочи'
+  );
+
+  insertShopItem.run(
+    '🧢 Фирменная кепка',
+    5000,
+    '🧢',
+    'merch',
+    'Премиальный черный хлопок с вышитым золотым логотипом «Пикники Сочи»'
+  );
+
+  insertShopItem.run(
+    '☕ Термос клуба',
+    4500,
+    '☕',
+    'merch',
+    'Матовый черный термос с вакуумной изоляцией и индикатором температуры'
+  );
+
+  insertShopItem.run(
+    '🎟 Бесплатный проход',
+    15000,
+    '🎟',
+    'ticket',
+    'Эксклюзивный билет на любой оффлайн-выезд или банный пикник клуба'
+  );
+
+  console.log('✅ Sochi Picnics database seeded successfully with Shop and Admins!');
 }
 
 // Execute if run directly

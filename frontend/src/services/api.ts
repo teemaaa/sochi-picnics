@@ -242,6 +242,58 @@ class ApiClient {
     const res = await fetch(`${API_BASE}/admin/networking-stats`, { headers: this.getHeaders() });
     return res.json();
   }
+
+  // Shop & Gamification
+  async getShopItems(): Promise<any[]> {
+    const res = await fetch(`${API_BASE}/shop/items`, { headers: this.getHeaders() });
+    return res.json();
+  }
+
+  async purchaseShopItem(itemId: number): Promise<any> {
+    const res = await fetch(`${API_BASE}/shop/purchase`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ itemId }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error || 'Failed to purchase item');
+    }
+    return res.json();
+  }
+
+  async getGamification(): Promise<any> {
+    const res = await fetch(`${API_BASE}/shop/gamification`, { headers: this.getHeaders() });
+    return res.json();
+  }
+
+  async leaveReview(reviewText: string, rating: number = 5): Promise<any> {
+    const res = await fetch(`${API_BASE}/profile/leave-review`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ reviewText, rating }),
+    });
+    if (!res.ok) throw new Error('Failed to submit review');
+    return res.json();
+  }
+
+  async sendAdminBroadcast(text: string, eventId?: number): Promise<any> {
+    const res = await fetch(`${API_BASE}/admin/broadcast`, {
+      method: 'POST',
+      headers: this.getHeaders(),
+      body: JSON.stringify({ text, eventId }),
+    });
+    if (!res.ok) {
+      const err = await res.json();
+      throw new Error(err.error || 'Failed to send broadcast');
+    }
+    return res.json();
+  }
+
+  async getConfig(): Promise<any> {
+    const res = await fetch(`${API_BASE}/auth/config`);
+    return res.json();
+  }
 }
 
 export const api = new ApiClient();

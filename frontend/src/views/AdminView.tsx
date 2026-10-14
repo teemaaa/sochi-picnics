@@ -46,6 +46,28 @@ export const AdminView: React.FC<AdminViewProps> = ({ user, onClose }) => {
   // Networking state
   const [networkingStats, setNetworkingStats] = useState<any | null>(null);
 
+  // Broadcast state
+  const [showBroadcastModal, setShowBroadcastModal] = useState<boolean>(false);
+  const [broadcastText, setBroadcastText] = useState<string>('Уважаемые резиденты! Напоминаем, что в этот четверг состоится Банный пикник в Красной Поляне. Ждем всех!');
+  const [broadcastTarget, setBroadcastTarget] = useState<'all' | 'event'>('all');
+  const [sendingBroadcast, setSendingBroadcast] = useState<boolean>(false);
+
+  const handleSendBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!broadcastText.trim()) return;
+    setSendingBroadcast(true);
+    try {
+      const eventId = broadcastTarget === 'event' && eventsStats?.events?.[0]?.id ? eventsStats.events[0].id : undefined;
+      const res = await api.sendAdminBroadcast(broadcastText, eventId);
+      alert(res.message);
+      setShowBroadcastModal(false);
+    } catch (err: any) {
+      alert(err.message || 'Ошибка рассылки');
+    } finally {
+      setSendingBroadcast(false);
+    }
+  };
+
   useEffect(() => {
     loadTabData();
   }, [activeSubTab]);
@@ -109,12 +131,21 @@ export const AdminView: React.FC<AdminViewProps> = ({ user, onClose }) => {
             </div>
           </div>
         </div>
-        <button
-          onClick={onClose}
-          className="text-xs text-zinc-400 hover:text-white p-1 rounded-lg bg-zinc-800"
-        >
-          <X size={16} />
-        </button>
+        <div className="flex items-center gap-1.5">
+          <button
+            onClick={() => setShowBroadcastModal(true)}
+            className="px-2.5 py-1 rounded-lg text-[10px] font-black uppercase bg-emerald-950/80 text-emerald-300 border border-emerald-500/50 hover:bg-emerald-900 transition-colors flex items-center gap-1 shadow-sm"
+          >
+            <span>✉️</span>
+            <span>Рассылка</span>
+          </button>
+          <button
+            onClick={onClose}
+            className="text-xs text-zinc-400 hover:text-white p-1 rounded-lg bg-zinc-800"
+          >
+            <X size={16} />
+          </button>
+        </div>
       </div>
 
       {/* Admin Subtabs (4 tabs from task description) */}
@@ -638,6 +669,87 @@ export const AdminView: React.FC<AdminViewProps> = ({ user, onClose }) => {
               Закрыть
             </button>
           </div>
+        </div>
+      )}
+
+      {/* Modal: Broadcast Message */}
+      {showBroadcastModal && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-sm flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSendBroadcast}
+            className="luxury-card p-5 max-w-sm w-full space-y-3.5 border border-gold shadow-2xl animate-in zoom-in-95 duration-150"
+          >
+            <div className="flex items-center justify-between border-b border-zinc-800 pb-2">
+              <div className="text-xs font-black uppercase text-white flex items-center gap-1.5">
+                <span>✉️</span>
+                <span>Рассылка резидентам в Telegram</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBroadcastModal(false)}
+                className="text-zinc-400 hover:text-white"
+              >
+                <X size={16} />
+              </button>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold text-zinc-400 uppercase">Получатели</label>
+              <div className="grid grid-cols-2 gap-2 mt-1">
+                <button
+                  type="button"
+                  onClick={() => setBroadcastTarget('all')}
+                  className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                    broadcastTarget === 'all'
+                      ? 'bg-gold border-gold text-black shadow-sm'
+                      : 'bg-[#121417] border-zinc-700 text-zinc-300'
+                  }`}
+                >
+                  Все резиденты
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setBroadcastTarget('event')}
+                  className={`py-2 rounded-xl text-xs font-bold border transition-all ${
+                    broadcastTarget === 'event'
+                      ? 'bg-gold border-gold text-black shadow-sm'
+                      : 'bg-[#121417] border-zinc-700 text-zinc-300'
+                  }`}
+                >
+                  Участники банного выезда
+                </button>
+              </div>
+            </div>
+
+            <div>
+              <label className="text-[10px] font-bold text-zinc-400 uppercase">Текст сообщения</label>
+              <textarea
+                rows={4}
+                value={broadcastText}
+                onChange={e => setBroadcastText(e.target.value)}
+                placeholder="Текст рассылки от имени бота..."
+                className="w-full mt-1 bg-[#121417] border border-gold/30 rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-gold resize-none"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowBroadcastModal(false)}
+                className="py-2.5 rounded-xl text-xs bg-zinc-800 text-zinc-400"
+              >
+                Отмена
+              </button>
+              <button
+                type="submit"
+                disabled={sendingBroadcast}
+                className="gold-btn py-2.5 rounded-xl text-xs uppercase font-black"
+              >
+                {sendingBroadcast ? 'Отправка...' : 'Отправить пуш'}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

@@ -113,3 +113,24 @@ CREATE TABLE IF NOT EXISTS saved_contacts (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP,
     UNIQUE(user_id, contact_user_id)
 );
+
+CREATE TABLE IF NOT EXISTS shop_items (
+    id SERIAL PRIMARY KEY,
+    title VARCHAR(128) NOT NULL,
+    price_pnc INT NOT NULL,
+    icon VARCHAR(32) NOT NULL,
+    category VARCHAR(64) DEFAULT 'merch',
+    description TEXT,
+    image_url TEXT,
+    is_available BOOLEAN DEFAULT TRUE,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);
+
+CREATE TABLE IF NOT EXISTS shop_orders (
+    id SERIAL PRIMARY KEY,
+    user_id INT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    item_id INT NOT NULL REFERENCES shop_items(id) ON DELETE CASCADE,
+    price_pnc INT NOT NULL,
+    status VARCHAR(32) DEFAULT 'completed',
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT CURRENT_TIMESTAMP
+);

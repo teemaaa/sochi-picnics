@@ -36,6 +36,7 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
   const [usePncDiscount, setUsePncDiscount] = useState<boolean>(true);
   const [paymentMethod, setPaymentMethod] = useState<'card' | 'prodamus' | 'pnc'>('card');
   const [isBooking, setIsBooking] = useState<boolean>(false);
+  const [showPaymentChoiceModal, setShowPaymentChoiceModal] = useState<boolean>(false);
   const [bookingSuccessModal, setBookingSuccessModal] = useState<any | null>(null);
 
   // Carpooling states
@@ -394,11 +395,11 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
 
               <button
                 disabled={isBooking}
-                onClick={handleBook}
+                onClick={() => setShowPaymentChoiceModal(true)}
                 className="w-full gold-btn py-3.5 rounded-xl font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2"
               >
                 <CreditCard size={16} />
-                <span>{isBooking ? 'Оформление...' : 'ВЫБРАТЬ И ОПЛАТИТЬ'}</span>
+                <span>ВЫБРАТЬ И ОПЛАТИТЬ</span>
               </button>
             </div>
 
@@ -599,6 +600,133 @@ export const CatalogView: React.FC<CatalogViewProps> = ({
               </button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Payment Choice Confirmation Modal (Section 4) */}
+      {showPaymentChoiceModal && selectedEvent && (
+        <div className="fixed inset-0 z-50 bg-black/85 backdrop-blur-md flex items-center justify-center p-4">
+          <div className="luxury-card p-5 max-w-sm w-full space-y-4 border border-gold shadow-2xl animate-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between border-b border-zinc-800 pb-2.5">
+              <div>
+                <h3 className="text-xs font-black uppercase text-white tracking-wide">
+                  Подтверждение бронирования
+                </h3>
+                <div className="text-[10px] text-gold font-bold truncate max-w-[240px]">
+                  {selectedEvent.title}
+                </div>
+              </div>
+              <button
+                onClick={() => setShowPaymentChoiceModal(false)}
+                className="text-zinc-400 hover:text-white p-1"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="p-3 bg-[#121417] rounded-xl border border-zinc-800 space-y-1 text-xs">
+              <div className="flex justify-between">
+                <span className="text-zinc-400">Тариф:</span>
+                <strong className="text-white">{selectedTicketType === 'vip' ? 'VIP-МЕСТО' : 'СТАНДАРТ'}</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-400">Количество:</span>
+                <strong className="text-gold">{quantity} чел.</strong>
+              </div>
+              <div className="flex justify-between">
+                <span className="text-zinc-400">Скидка PNC:</span>
+                <span className="text-emerald-400 font-bold">-{pncDiscountRub} ₽</span>
+              </div>
+            </div>
+
+            {/* 3 Payment Options from Section 4 */}
+            <div className="space-y-2">
+              <label className="text-[10px] uppercase font-bold text-zinc-400 block">Выберите способ оплаты</label>
+
+              {/* Option 1: Оплатить PNC */}
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('pnc')}
+                className={`w-full p-2.5 rounded-xl border text-left text-xs transition-all flex items-center justify-between ${
+                  paymentMethod === 'pnc'
+                    ? 'border-gold bg-gold/15 text-gold font-bold'
+                    : 'border-zinc-800 bg-[#121417] text-zinc-300'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <span>🎁 Оплатить баллами PNC</span>
+                  </div>
+                  <div className="text-[10px] text-zinc-400">
+                    Спишется: {(unitPrice * quantity).toLocaleString()} PNC (Баланс: {user.pnc_balance})
+                  </div>
+                </div>
+                {paymentMethod === 'pnc' && <Check size={14} />}
+              </button>
+
+              {/* Option 2: Prodamus */}
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('prodamus')}
+                className={`w-full p-2.5 rounded-xl border text-left text-xs transition-all flex items-center justify-between ${
+                  paymentMethod === 'prodamus'
+                    ? 'border-gold bg-gold/15 text-gold font-bold'
+                    : 'border-zinc-800 bg-[#121417] text-zinc-300'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <span>⚡ Оплата онлайн через Prodamus</span>
+                  </div>
+                  <div className="text-[10px] text-zinc-400">
+                    Сумма: {totalDueRub.toLocaleString()} ₽ (Скидка за стрик учтена)
+                  </div>
+                </div>
+                {paymentMethod === 'prodamus' && <Check size={14} />}
+              </button>
+
+              {/* Option 3: Админ / Наличные */}
+              <button
+                type="button"
+                onClick={() => setPaymentMethod('card')}
+                className={`w-full p-2.5 rounded-xl border text-left text-xs transition-all flex items-center justify-between ${
+                  paymentMethod === 'card'
+                    ? 'border-gold bg-gold/15 text-gold font-bold'
+                    : 'border-zinc-800 bg-[#121417] text-zinc-300'
+                }`}
+              >
+                <div>
+                  <div className="flex items-center gap-1.5 font-bold">
+                    <span>✍️ Подтверждение через админа</span>
+                  </div>
+                  <div className="text-[10px] text-zinc-400">
+                    Оплата на выезде / по согласованию с координатором
+                  </div>
+                </div>
+                {paymentMethod === 'card' && <Check size={14} />}
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setShowPaymentChoiceModal(false)}
+                className="py-2.5 bg-zinc-800 text-zinc-400 rounded-xl text-xs hover:text-white"
+              >
+                Отмена
+              </button>
+              <button
+                disabled={isBooking}
+                onClick={async () => {
+                  setShowPaymentChoiceModal(false);
+                  await handleBook();
+                }}
+                className="gold-btn py-2.5 rounded-xl text-xs uppercase font-black"
+              >
+                {isBooking ? 'Бронь...' : 'Оплатить'}
+              </button>
+            </div>
+          </div>
         </div>
       )}
 

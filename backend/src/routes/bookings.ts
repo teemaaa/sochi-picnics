@@ -100,6 +100,19 @@ bookingsRouter.post('/', (req, res) => {
 
     const bookingId = executeBooking();
 
+    // Send bot push notification
+    if (user.telegram_id) {
+      import('../services/botService.js').then(({ sendTicketNotification }) => {
+        sendTicketNotification(
+          user.telegram_id,
+          event.title,
+          event.date_time,
+          event.location,
+          ticketType
+        );
+      });
+    }
+
     // Generate Prodamus URL if user chose external gateway
     let paymentUrl = '';
     if (paymentMethod === 'prodamus' && totalAmountRub > 0) {
