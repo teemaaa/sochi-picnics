@@ -1,0 +1,75 @@
+import express from 'express';
+import cors from 'cors';
+import path from 'path';
+import fs from 'fs';
+import dotenv from 'dotenv';
+import { initDatabase, db } from './db/database.js';
+import { seedData } from './db/seed.js';
+import { authRouter } from './routes/auth.js';
+import { onboardingRouter } from './routes/onboarding.js';
+import { eventsRouter } from './routes/events.js';
+import { bookingsRouter } from './routes/bookings.js';
+import { paymentsRouter } from './routes/payments.js';
+import { ridesRouter } from './routes/rides.js';
+import { networkingRouter } from './routes/networking.js';
+import { profileRouter } from './routes/profile.js';
+import { adminRouter } from './routes/admin.js';
+
+dotenv.config();
+
+const app = express();
+const PORT = process.env.PORT || 4100;
+
+// Initialize Database
+initDatabase();
+
+// Auto-seed if database has no events
+const eventsCount = db.prepare('SELECT count(*) as count FROM events').get() as any;
+if (!eventsCount || eventsCount.count === 0) {
+  console.log('Database empty, initializing demo seed data...');
+  seedData();
+}
+
+app.use(cors());
+app.use(express.json());
+app.use(express.urlencoded({ extended: true }));
+
+// Health check
+app.get('/api/health', (_req, res) => {
+  res.json({
+    status: 'ok',
+    project: 'picnics-sochi-tma',
+    timestamp: new Date().toISOString()
+  });
+});
+
+// Mount Routes
+app.use('/api/auth', authRouter);
+app.use('/api/onboarding', onboardingRouter);
+app.use('/api/events', eventsRouter);
+app.use('/api/bookings', bookingsRouter);
+app.use('/api/payments', paymentsRouter);
+app.use('/api/rides', ridesRouter);
+app.use('/api/networking', networkingRouter);
+app.use('/api/profile', profileRouter);
+app.use('/api/admin', adminRouter);
+
+// Serve Frontend dist if built
+const frontendDist = path.resolve(process.cwd(), '../frontend/dist');
+const localDist = path.resolve(process.cwd(), 'frontend/dist');
+const distPath = fs.existsSync(frontendDist) ? frontendDist : fs.existsSync(localDist) ? localDist : null;
+
+if (distPath) {
+  console.log(`Serving static frontend build from: ${distPath}`);
+  app.use(express.static(distPath));
+  app.get('*', (_req, res) => {
+    res.sendFile(path.join(distPath, 'index.html'));
+  });
+}
+
+app.listen(PORT, () => {
+  console.log(`=================================================`);
+  console.log(`🚀 Sochi Picnics TMA Backend running on port ${PORT}`);
+  console.log(`🌐 API Endpoint: http://localhost:${PORT}/api/health`);
+  console.log(`=================================================`);
+});

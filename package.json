@@ -1,0 +1,19 @@
+{
+  "name": "sochi-picnics-tma",
+  "version": "1.0.0",
+  "description": "Telegram Mini App «Пикники Сочи / Бог Дисциплины» (Клубный нетворкинг и ивенты)",
+  "scripts": {
+    "postinstall": "cd frontend && npm install && cd ../backend && npm install",
+    "build:frontend": "cd frontend && npm run build",
+    "build:backend": "cd backend && npm run build",
+    "build": "npm run build:frontend && npm run build:backend",
+    "seed": "cd backend && npm run seed",
+    "start": "cd backend && npm start",
+    "dev:backend": "cd backend && npm run dev",
+    "dev:frontend": "cd frontend && npm run dev",
+    "dev": "concurrently \"npm run dev:backend\" \"npm run dev:frontend\""
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.2"
+  }
+}
