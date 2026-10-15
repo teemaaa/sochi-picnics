@@ -16,125 +16,139 @@ export async function initTelegramBot(): Promise<Bot | null> {
     return null;
   }
 
-  try {
-    const bot = new Bot(token);
-    botInstance = bot;
+  let attempts = 0;
+  while (attempts < 10) {
+    try {
+      attempts++;
+      const bot = new Bot(token);
+      botInstance = bot;
 
-    // Fetch live bot info
-    const me = await bot.api.getMe();
-    currentBotUsername = me.username;
-    console.log(`🤖 Telegram Bot connected as @${currentBotUsername} (ID: ${me.id})`);
+      // Fetch live bot info
+      const me = await bot.api.getMe();
+      currentBotUsername = me.username;
+      console.log(`🤖 Telegram Bot connected as @${currentBotUsername} (ID: ${me.id})`);
 
-    const webAppUrl = process.env.WEBAPP_URL || process.env.APP_URL || 'http://localhost:4100';
+      const webAppUrl = process.env.WEBAPP_URL || process.env.APP_URL || 'http://localhost:4100';
+      const isHttps = webAppUrl.startsWith('https://');
 
-    // Handle /start with deep linking
-    bot.command('start', async (ctx) => {
-      const match = ctx.match; // parameter after /start (e.g. ref_1 or card_2)
-      const from = ctx.from;
-      if (!from) return;
+      // Handle /start with deep linking
+      bot.command('start', async (ctx) => {
+        const match = ctx.match; // parameter after /start (e.g. ref_1 or card_2)
+        const from = ctx.from;
+        if (!from) return;
 
-      const tgId = from.id.toString();
-      const username = from.username || null;
-      const fullName = `${from.first_name || ''} ${from.last_name || ''}`.trim() || 'Резидент';
+        const tgId = from.id.toString();
+        const username = from.username || null;
+        const fullName = `${from.first_name || ''} ${from.last_name || ''}`.trim() || 'Резидент';
 
-      // Check if user exists in DB
-      let user = db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(tgId) as any;
+        // Check if user exists in DB
+        let user = db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(tgId) as any;
 
-      if (!user) {
-        // Check if username is admin
-        const adminUsernames = (process.env.ADMIN_USERNAMES || '')
-          .split(',')
-          .map(u => u.trim().replace(/^@/, '').toLowerCase());
-        const isAdmin = username && adminUsernames.includes(username.toLowerCase());
+        if (!user) {
+          // Check if username is admin
+          const adminUsernames = (process.env.ADMIN_USERNAMES || '')
+            .split(',')
+            .map(u => u.trim().replace(/^@/, '').toLowerCase());
+          const isAdmin = username && adminUsernames.includes(username.toLowerCase());
 
-        const insert = db.prepare(`
-          INSERT INTO users (
-            telegram_id, username, full_name, pnc_balance, xp, level, role, onboarding_completed
-          ) VALUES (?, ?, ?, 500, 100, 'Резидент', ?, 0)
-        `).run(tgId, username, fullName, isAdmin ? 'admin' : 'user');
+          const insert = db.prepare(`
+            INSERT INTO users (
+              telegram_id, username, full_name, pnc_balance, xp, level, role, onboarding_completed
+            ) VALUES (?, ?, ?, 500, 100, 'Резидент', ?, 0)
+          `).run(tgId, username, fullName, isAdmin ? 'admin' : 'user');
 
-        user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
-      }
+          user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
+        }
 
-      // Check Deep Link parameter
-      if (match && match.startsWith('ref_')) {
-        const referrerId = parseInt(match.replace('ref_', ''), 10);
-        if (referrerId && referrerId !== user.id && !user.referred_by_id) {
-          // Link referrer
-          db.prepare('UPDATE users SET referred_by_id = ? WHERE id = ?').run(referrerId, user.id);
+        // Check Deep Link parameter
+        if (match && match.startsWith('ref_')) {
+          const referrerId = parseInt(match.replace('ref_', ''), 10);
+          if (referrerId && referrerId !== user.id && !user.referred_by_id) {
+            // Link referrer
+            db.prepare('UPDATE users SET referred_by_id = ? WHERE id = ?').run(referrerId, user.id);
 
-          // Credit 500 PNC to referrer
-          db.prepare('UPDATE users SET pnc_balance = pnc_balance + 500, xp = xp + 100 WHERE id = ?').run(referrerId);
-          db.prepare(`
-            INSERT INTO pnc_transactions (user_id, amount, reason, type)
-            VALUES (?, 500, '+500 (Реферал)', 'referral')
-          `).run(referrerId);
+            // Credit 500 PNC to referrer
+            db.prepare('UPDATE users SET pnc_balance = pnc_balance + 500, xp = xp + 100 WHERE id = ?').run(referrerId);
+            db.prepare(`
+              INSERT INTO pnc_transactions (user_id, amount, reason, type)
+              VALUES (?, 500, '+500 (Реферал)', 'referral')
+            `).run(referrerId);
 
-          // Push to referrer
-          const referrer = db.prepare('SELECT telegram_id, full_name FROM users WHERE id = ?').get(referrerId) as any;
-          if (referrer && referrer.telegram_id) {
-            try {
-              await bot.api.sendMessage(
-                referrer.telegram_id,
-                `🎉 <b>По вашей клубной ссылке зарегистрировался новый резидент:</b> ${fullName}!\n💰 Вам начислено <b>+500 PNC</b> в баланс лояльности.`,
-                { parse_mode: 'HTML' }
-              );
-            } catch (err) {
-              console.warn('Could not send referral notification to referrer:', err);
+            // Push to referrer
+            const referrer = db.prepare('SELECT telegram_id, full_name FROM users WHERE id = ?').get(referrerId) as any;
+            if (referrer && referrer.telegram_id) {
+              try {
+                await bot.api.sendMessage(
+                  referrer.telegram_id,
+                  `🎉 <b>По вашей клубной ссылке зарегистрировался новый резидент:</b> ${fullName}!\n💰 Вам начислено <b>+500 PNC</b> в баланс лояльности.`,
+                  { parse_mode: 'HTML' }
+                );
+              } catch (err) {
+                console.warn('Could not send referral notification to referrer:', err);
+              }
             }
           }
         }
-      }
 
-      // If opening specific resident card (QR Scan)
-      if (match && match.startsWith('card_')) {
-        const targetUserId = match.replace('card_', '');
-        const keyboard = new InlineKeyboard().webApp(
-          '📇 Открыть визитку резидента',
-          `${webAppUrl}?startapp=card_${targetUserId}`
-        );
+        // If opening specific resident card (QR Scan)
+        if (match && match.startsWith('card_')) {
+          const targetUserId = match.replace('card_', '');
+          const cardUrl = `${webAppUrl}?startapp=card_${targetUserId}`;
+          const keyboard = new InlineKeyboard();
+          if (isHttps) {
+            keyboard.webApp('📇 Открыть визитку резидента', cardUrl);
+          } else {
+            keyboard.url('📇 Открыть визитку резидента', cardUrl);
+          }
 
-        return ctx.reply(
-          `🌲 <b>КЛУБ «ПИКНИКИ СОЧИ»</b>\n\nВы сканировали клубную визитку резидента! Нажмите кнопку ниже, чтобы открыть контакт и добавить его в сохраненные:`,
+          return ctx.reply(
+            `🌲 <b>КЛУБ «ПИКНИКИ СОЧИ»</b>\n\nВы сканировали клубную визитку резидента! Нажмите кнопку ниже, чтобы открыть контакт и добавить его в сохраненные:`,
+            {
+              parse_mode: 'HTML',
+              reply_markup: keyboard,
+            }
+          );
+        }
+
+        // Default welcome message
+        const keyboard = new InlineKeyboard();
+        if (isHttps) {
+          keyboard.webApp('🔥 Открыть Пикники Сочи', webAppUrl);
+        } else {
+          keyboard.url('🔥 Открыть Пикники Сочи', webAppUrl);
+        }
+        keyboard.row().url('💬 Клубный чат', 'https://t.me/Olegkabakov');
+
+        await ctx.reply(
+          `🌲 <b>ДОБРО ПОЖАЛОВАТЬ В КЛУБ «ПИКНИКИ СОЧИ»</b>\n\n` +
+          `Камерное сообщество предпринимателей, инвесторов и экспертов.\n` +
+          `Здесь мы собираемся на видовые банные выезды в Красной Поляне, бизнес-завтраки и закрытый оффлайн-нетворкинг.\n\n` +
+          `🔹 <b>Ближайшее событие:</b> Люксовый банный пикник (ЧТ)\n` +
+          `🔹 <b>Ваш статус:</b> ${user.level} (${user.pnc_balance} PNC)\n\n` +
+          `Нажмите кнопку ниже, чтобы войти в приложение:`,
           {
             parse_mode: 'HTML',
             reply_markup: keyboard,
           }
         );
+      });
+
+      // Start polling in background
+      bot.start({
+        onStart: () => console.log('✅ Telegram Bot polling started successfully'),
+      }).catch(err => {
+        console.error('Telegram bot error:', err);
+      });
+
+      return bot;
+    } catch (error) {
+      console.error(`Failed to initialize Telegram Bot (attempt ${attempts}/10):`, error);
+      if (attempts < 10) {
+        await new Promise(r => setTimeout(r, 5000));
       }
-
-      // Default welcome message
-      const keyboard = new InlineKeyboard()
-        .webApp('🔥 Открыть Пикники Сочи', webAppUrl)
-        .row()
-        .url('💬 Клубный чат', 'https://t.me/Olegkabakov');
-
-      await ctx.reply(
-        `🌲 <b>ДОБРО ПОЖАЛОВАТЬ В КЛУБ «ПИКНИКИ СОЧИ»</b>\n\n` +
-        `Камерное сообщество предпринимателей, инвесторов и экспертов.\n` +
-        `Здесь мы собираемся на видовые банные выезды в Красной Поляне, бизнес-завтраки и закрытый оффлайн-нетворкинг.\n\n` +
-        `🔹 <b>Ближайшее событие:</b> Люксовый банный пикник (ЧТ)\n` +
-        `🔹 <b>Ваш статус:</b> ${user.level} (${user.pnc_balance} PNC)\n\n` +
-        `Нажмите кнопку ниже, чтобы войти в приложение:`,
-        {
-          parse_mode: 'HTML',
-          reply_markup: keyboard,
-        }
-      );
-    });
-
-    // Start polling in background
-    bot.start({
-      onStart: () => console.log('✅ Telegram Bot polling started successfully'),
-    }).catch(err => {
-      console.error('Telegram bot error:', err);
-    });
-
-    return bot;
-  } catch (error) {
-    console.error('Failed to initialize Telegram Bot:', error);
-    return null;
+    }
   }
+  return null;
 }
 
 /**
