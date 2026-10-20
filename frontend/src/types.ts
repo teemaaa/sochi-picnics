@@ -2,127 +2,100 @@ export interface User {
   id: number;
   telegram_id: string;
   username: string | null;
+  first_name: string | null;
+  last_name: string | null;
   full_name: string;
   avatar_url: string | null;
-  city: string;
   niche: string | null;
   requests: string | null;
   offers: string | null;
-  political_views: string | null;
-  food_preferences: string;
-  bath_preferences: string | null;
-  has_car: number | boolean;
-  car_district: string | null;
-  car_capacity: number;
-  pnc_balance: number;
-  xp: number;
-  level: string;
-  is_vip: number | boolean;
+  contact: string | null;
+  bonus_balance: number;
+  status_1: number | boolean;
+  status_2: number | boolean;
+  status_3: number | boolean;
   attendance_streak: number;
+  total_attended_baths: number;
   onboarding_completed: number;
   role: 'user' | 'admin';
   created_at?: string;
   botUsername?: string;
 }
 
-export interface ClubEvent {
+export interface Attendee {
+  booking_id: number;
+  user_id: number;
+  first_name?: string;
+  last_name?: string;
+  full_name: string;
+  avatar_url: string | null;
+  niche: string | null;
+  status_1: number | boolean;
+  status_2: number | boolean;
+  status_3: number | boolean;
+  username: string | null;
+  contact: string | null;
+  payment_method?: string;
+}
+
+export interface PicnicEvent {
   id: number;
   title: string;
-  category: 'bath' | 'breakfast' | 'mountain' | 'vip';
-  category_name: string;
-  date_time: string;
+  date: string;
+  time: string;
   location: string;
   description: string;
-  speaker: string;
-  image_url: string;
-  badge: string;
-  features: string[];
-  std_price_rub: number;
-  std_price_pnc: number;
-  std_seats_total: number;
-  std_seats_taken: number;
-  std_seats_remaining: number;
-  vip_price_rub: number;
-  vip_price_pnc: number;
-  vip_seats_total: number;
-  vip_seats_taken: number;
-  vip_seats_remaining: number;
-  total_seats: number;
-  total_remaining: number;
-  is_booked?: boolean;
-}
-
-export interface Ride {
-  id: number;
-  event_id: number;
-  driver_user_id: number;
-  driver_name: string;
-  driver_avatar: string;
-  driver_username: string | null;
-  driver_niche: string;
-  departure_place: string;
-  departure_time: string;
-  seats_total: number;
+  capacity: number;
+  price_rub: number;
+  sbp_phone: string;
+  sbp_bank: string;
+  sbp_recipient: string;
+  confirmed_count: number;
   seats_available: number;
-  comment: string;
-  is_driver: boolean;
-  is_passenger: boolean;
-  passengers: Array<{
+  user_booking_status: 'confirmed' | 'pending_verification' | 'rejected' | null;
+  is_user_booked: boolean;
+  attendees: Attendee[];
+  raffle_winner?: {
     id: number;
     full_name: string;
-    avatar_url: string;
-    username: string | null;
-  }>;
+    first_name?: string;
+    last_name?: string;
+    avatar_url: string | null;
+    niche: string | null;
+  } | null;
 }
 
-export interface PncTransaction {
+export interface BookingAdminItem {
   id: number;
+  event_id: number;
   user_id: number;
+  user_name: string;
+  user_contact: string;
+  user_username: string | null;
+  avatar_url: string | null;
+  event_title: string;
+  event_date: string;
+  event_price: number;
+  payment_method: string;
+  receipt_url: string | null;
+  status: 'pending_verification' | 'confirmed' | 'rejected';
+  created_at: string;
+}
+
+export interface ReferralItem {
+  id: number;
+  first_name: string;
+  last_name: string;
+  full_name: string;
+  niche: string;
+  avatar_url: string | null;
+  created_at: string;
+}
+
+export interface BonusTransaction {
+  id: number;
   amount: number;
   reason: string;
   type: string;
   created_at: string;
-}
-
-export interface Resident {
-  id: number;
-  telegram_id: string;
-  username: string | null;
-  full_name: string;
-  avatar_url: string | null;
-  city: string;
-  niche: string;
-  requests: string;
-  offers: string;
-  level: string;
-  is_vip: boolean;
-  has_car: boolean;
-  car_district: string | null;
-  is_saved: boolean;
-  match_status: string | null;
-  ai_score: number;
-  match_reasons: string[];
-  is_online: boolean;
-}
-
-export interface ShopItem {
-  id: number;
-  title: string;
-  price_pnc: number;
-  icon: string;
-  category: 'merch' | 'ticket' | 'coupon';
-  description: string;
-  is_available: number;
-}
-
-export interface Achievement {
-  id: string;
-  title: string;
-  icon: string;
-  condition: string;
-  current: number;
-  target: number;
-  isCompleted: boolean;
-  isSecret?: boolean;
-  reward: string;
 }

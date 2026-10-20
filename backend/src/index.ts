@@ -9,12 +9,9 @@ import { authRouter } from './routes/auth.js';
 import { onboardingRouter } from './routes/onboarding.js';
 import { eventsRouter } from './routes/events.js';
 import { bookingsRouter } from './routes/bookings.js';
-import { paymentsRouter } from './routes/payments.js';
-import { ridesRouter } from './routes/rides.js';
 import { networkingRouter } from './routes/networking.js';
 import { profileRouter } from './routes/profile.js';
 import { adminRouter } from './routes/admin.js';
-import { shopRouter } from './routes/shop.js';
 import { initTelegramBot } from './services/botService.js';
 
 dotenv.config();
@@ -22,25 +19,32 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 4100;
 
-// Initialize Database
+// Initialize Database & upload folders
 initDatabase();
 
 // Auto-seed if database has no events
 const eventsCount = db.prepare('SELECT count(*) as count FROM events').get() as any;
 if (!eventsCount || eventsCount.count === 0) {
-  console.log('Database empty, initializing demo seed data...');
+  console.log('Database empty, initializing clean production seed data...');
   seedData();
 }
 
 app.use(cors());
-app.use(express.json());
-app.use(express.urlencoded({ extended: true }));
+app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+
+// Serve Uploaded Receipts Statically
+const uploadsDir = path.resolve(process.cwd(), 'uploads');
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+app.use('/uploads', express.static(uploadsDir));
 
 // Health check
 app.get('/api/health', (_req, res) => {
   res.json({
     status: 'ok',
-    project: 'picnics-sochi-tma',
+    project: 'picnics-sochi-production',
     timestamp: new Date().toISOString()
   });
 });
@@ -50,12 +54,9 @@ app.use('/api/auth', authRouter);
 app.use('/api/onboarding', onboardingRouter);
 app.use('/api/events', eventsRouter);
 app.use('/api/bookings', bookingsRouter);
-app.use('/api/payments', paymentsRouter);
-app.use('/api/rides', ridesRouter);
 app.use('/api/networking', networkingRouter);
 app.use('/api/profile', profileRouter);
 app.use('/api/admin', adminRouter);
-app.use('/api/shop', shopRouter);
 
 // Serve Frontend dist if built
 const frontendDist = path.resolve(process.cwd(), '../frontend/dist');
@@ -73,7 +74,7 @@ if (distPath) {
 // Start Server and Telegram Bot
 app.listen(PORT, async () => {
   console.log(`=================================================`);
-  console.log(`🚀 Sochi Picnics TMA Backend running on port ${PORT}`);
+  console.log(`🚀 Sochi Picnics Production Backend running on port ${PORT}`);
   console.log(`🌐 API Endpoint: http://localhost:${PORT}/api/health`);
   console.log(`=================================================`);
 

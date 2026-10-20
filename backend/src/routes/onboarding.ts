@@ -4,86 +4,76 @@ import { db } from '../db/database.js';
 export const onboardingRouter = Router();
 
 onboardingRouter.post('/complete', (req, res) => {
-  try {
-    const userId = req.headers['x-user-id'] || req.body.userId;
-    if (!userId) {
-      return res.status(400).json({ error: 'User ID is required' });
-    }
+  const { userId, first_name, last_name, niche, requests, offers, contact } = req.body;
 
-    const {
-      fullName,
-      city,
-      niche,
-      requests,
-      offers,
-      politicalViews,
-      foodPreferences,
-      bathPreferences,
-      hasCar,
-      carDistrict,
-      carCapacity,
-      filledOptionalPart
-    } = req.body;
+  if (!userId) {
+    return res.status(400).json({ error: 'Не указан ID пользователя' });
+  }
 
-    // Validate required fields
-    if (!fullName || !niche || !requests || !offers) {
-      return res.status(400).json({ error: 'Please complete all required fields in step 1' });
-    }
+  // Strict Validation for all 6 required fields
+  const errors: Record<string, string> = {};
 
-    const foodPrefStr = Array.isArray(foodPreferences) 
-      ? JSON.stringify(foodPreferences) 
-      : (foodPreferences || '[]');
+  if (!first_name || typeof first_name !== 'string' || !first_name.trim()) {
+    errors.first_name = 'Поле «Имя» обязательно для заполнения';
+  }
+  if (!last_name || typeof last_name !== 'string' || !last_name.trim()) {
+    errors.last_name = 'Поле «Фамилия» обязательно для заполнения';
+  }
+  if (!niche || typeof niche !== 'string' || !niche.trim()) {
+    errors.niche = 'Поле «Сфера деятельности / Ниша» обязательно для заполнения';
+  }
+  if (!requests || typeof requests !== 'string' || !requests.trim()) {
+    errors.requests = 'Поле «Мой запрос» обязательно для заполнения';
+  }
+  if (!offers || typeof offers !== 'string' || !offers.trim()) {
+    errors.offers = 'Поле «Мое предложение / Чем полезен» обязательно для заполнения';
+  }
+  if (!contact || typeof contact !== 'string' || !contact.trim()) {
+    errors.contact = 'Поле «Контакт (Telegram или телефон)» обязательно для заполнения';
+  }
 
-    const bonusPnc = filledOptionalPart ? 100 : 0;
+  if (Object.keys(errors).length > 0) {
+    return res.status(400).json({
+      error: 'Заполните все обязательные поля анкеты',
+      details: errors
+    });
+  }
 
-    db.prepare(`
-      UPDATE users SET
+  const cleanFirstName = first_name.trim();
+  const cleanLastName = last_name.trim();
+  const cleanFullName = `${cleanFirstName} ${cleanLastName}`;
+  const cleanNiche = niche.trim();
+  const cleanRequests = requests.trim();
+  const cleanOffers = offers.trim();
+  const cleanContact = contact.trim();
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
+  if (!user) {
+    return res.status(404).json({ error: 'Пользователь не найден' });
+  }
+
+  db.prepare(`
+    UPDATE users 
+    SET first_name = ?,
+        last_name = ?,
         full_name = ?,
-        city = COALESCE(?, 'Сочи'),
         niche = ?,
         requests = ?,
         offers = ?,
-        political_views = ?,
-        food_preferences = ?,
-        bath_preferences = ?,
-        has_car = ?,
-        car_district = ?,
-        car_capacity = ?,
-        onboarding_completed = 1,
-        pnc_balance = pnc_balance + ?,
-        xp = xp + 50
-      WHERE id = ?
-    `).run(
-      fullName,
-      city,
-      niche,
-      requests,
-      offers,
-      politicalViews || 'Гармония и открытое общение',
-      foodPrefStr,
-      bathPreferences || 'Мягкий пар и чан',
-      hasCar ? 1 : 0,
-      carDistrict || null,
-      carCapacity || 0,
-      bonusPnc,
-      userId
-    );
+        contact = ?,
+        onboarding_completed = 1
+    WHERE id = ?
+  `).run(
+    cleanFirstName,
+    cleanLastName,
+    cleanFullName,
+    cleanNiche,
+    cleanRequests,
+    cleanOffers,
+    cleanContact,
+    userId
+  );
 
-    if (bonusPnc > 0) {
-      db.prepare(`
-        INSERT INTO pnc_transactions (user_id, amount, reason, type)
-        VALUES (?, ?, '+100 (Бонус за заполнение анкеты)', 'onboarding')
-      `).run(userId, bonusPnc);
-    }
-
-    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
-    return res.json({
-      success: true,
-      user: updatedUser,
-      bonusAwarded: bonusPnc
-    });
-  } catch (error: any) {
-    console.error('Onboarding save error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to complete onboarding' });
-  }
+  const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  return res.json({ success: true, user: updatedUser });
 });

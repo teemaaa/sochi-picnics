@@ -1,158 +1,173 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
-import { PaymentService } from '../services/paymentService.js';
+import { sendReceiptToAdmins } from '../services/botService.js';
+import path from 'path';
+import fs from 'fs';
+import crypto from 'crypto';
 
 export const bookingsRouter = Router();
 
-// Create a booking
-bookingsRouter.post('/', (req, res) => {
+/**
+ * Upload Receipt (Base64 data URI to server file in uploads/receipts/)
+ */
+bookingsRouter.post('/upload-receipt', (req, res) => {
+  const { imageBase64, filename } = req.body;
+
+  if (!imageBase64 || typeof imageBase64 !== 'string') {
+    return res.status(400).json({ error: 'Изображение квитанции не передано' });
+  }
+
   try {
-    const currentUserId = req.headers['x-user-id'] || req.body.userId;
-    const { eventId, ticketType, quantity = 1, usePncDiscount = false, paymentMethod = 'card' } = req.body;
-
-    if (!eventId || !ticketType) {
-      return res.status(400).json({ error: 'eventId and ticketType are required' });
+    const uploadsDir = path.resolve(process.cwd(), 'uploads/receipts');
+    if (!fs.existsSync(uploadsDir)) {
+      fs.mkdirSync(uploadsDir, { recursive: true });
     }
 
-    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as any;
-    if (!event) {
-      return res.status(404).json({ error: 'Event not found' });
+    // Parse base64
+    const matches = imageBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+    let buffer: Buffer;
+    let ext = 'png';
+
+    if (matches && matches.length === 3) {
+      const mime = matches[1];
+      if (mime.includes('jpeg') || mime.includes('jpg')) ext = 'jpg';
+      else if (mime.includes('webp')) ext = 'webp';
+      else if (mime.includes('pdf')) ext = 'pdf';
+      buffer = Buffer.from(matches[2], 'base64');
+    } else {
+      buffer = Buffer.from(imageBase64, 'base64');
     }
 
-    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(currentUserId) as any;
-    if (!user) {
-      return res.status(404).json({ error: 'User not found' });
-    }
+    const uniqueName = `receipt_${Date.now()}_${crypto.randomBytes(4).toString('hex')}.${ext}`;
+    const filePath = path.join(uploadsDir, uniqueName);
+    fs.writeFileSync(filePath, buffer);
 
-    const isVip = ticketType === 'vip';
-    const unitPriceRub = isVip ? event.vip_price_rub : event.std_price_rub;
-    const availableSeats = isVip 
-      ? (event.vip_seats_total - event.vip_seats_taken)
-      : (event.std_seats_total - event.std_seats_taken);
-
-    if (availableSeats < quantity) {
-      return res.status(400).json({ error: 'Not enough seats available' });
-    }
-
-    let totalAmountRub = unitPriceRub * quantity;
-    let pncUsed = 0;
-
-    // PNC discount: up to 20% of the total amount or max available user balance
-    if (usePncDiscount && user.pnc_balance > 0) {
-      const maxDiscountRub = Math.floor(totalAmountRub * 0.20);
-      pncUsed = Math.min(user.pnc_balance, maxDiscountRub);
-      totalAmountRub = Math.max(0, totalAmountRub - pncUsed);
-    }
-
-    // If pure PNC payment requested
-    if (paymentMethod === 'pnc') {
-      const totalPncNeeded = (isVip ? event.vip_price_pnc : event.std_price_pnc) * quantity;
-      if (user.pnc_balance < totalPncNeeded) {
-        return res.status(400).json({ error: 'Insufficient PNC balance for full PNC purchase' });
-      }
-      pncUsed = totalPncNeeded;
-      totalAmountRub = 0;
-    }
-
-    const prodamusOrderId = `PNC-${eventId}-${currentUserId}-${Date.now()}`;
-
-    // Perform atomic transaction
-    const executeBooking = db.transaction(() => {
-      // 1. Create booking
-      const bookingInsert = db.prepare(`
-        INSERT INTO bookings (
-          event_id, user_id, ticket_type, quantity,
-          amount_paid_rub, pnc_used, payment_status,
-          payment_method, prodamus_order_id
-        ) VALUES (?, ?, ?, ?, ?, ?, 'paid', ?, ?)
-      `).run(
-        eventId,
-        currentUserId,
-        ticketType,
-        quantity,
-        totalAmountRub,
-        pncUsed,
-        paymentMethod,
-        prodamusOrderId
-      );
-
-      // 2. Increment seats taken
-      if (isVip) {
-        db.prepare('UPDATE events SET vip_seats_taken = vip_seats_taken + ? WHERE id = ?').run(quantity, eventId);
-      } else {
-        db.prepare('UPDATE events SET std_seats_taken = std_seats_taken + ? WHERE id = ?').run(quantity, eventId);
-      }
-
-      // 3. Deduct PNC if used
-      if (pncUsed > 0) {
-        db.prepare('UPDATE users SET pnc_balance = pnc_balance - ? WHERE id = ?').run(pncUsed, currentUserId);
-        db.prepare(`
-          INSERT INTO pnc_transactions (user_id, amount, reason, type)
-          VALUES (?, ?, ?, 'ticket_discount')
-        `).run(currentUserId, -pncUsed, `-${pncUsed} (Скидка на билет)`);
-      }
-
-      // 4. Award XP for booking
-      db.prepare('UPDATE users SET xp = xp + ? WHERE id = ?').run(100 * quantity, currentUserId);
-
-      return bookingInsert.lastInsertRowid;
-    });
-
-    const bookingId = executeBooking();
-
-    // Send bot push notification
-    if (user.telegram_id) {
-      import('../services/botService.js').then(({ sendTicketNotification }) => {
-        sendTicketNotification(
-          user.telegram_id,
-          event.title,
-          event.date_time,
-          event.location,
-          ticketType
-        );
-      });
-    }
-
-    // Generate Prodamus URL if user chose external gateway
-    let paymentUrl = '';
-    if (paymentMethod === 'prodamus' && totalAmountRub > 0) {
-      paymentUrl = PaymentService.generatePaymentUrl({
-        orderId: prodamusOrderId,
-        amountRub: totalAmountRub,
-        customerName: user.full_name,
-      });
-    }
-
-    return res.json({
-      success: true,
-      bookingId,
-      prodamusOrderId,
-      paymentUrl,
-      amountPaidRub: totalAmountRub,
-      pncUsed,
-      message: 'Билет успешно забронирован и оплачен!'
-    });
-  } catch (error: any) {
-    console.error('Booking error:', error);
-    return res.status(500).json({ error: error.message || 'Booking failed' });
+    const relativeUrl = `/uploads/receipts/${uniqueName}`;
+    return res.json({ success: true, receipt_url: relativeUrl });
+  } catch (err) {
+    console.error('Error saving receipt:', err);
+    return res.status(500).json({ error: 'Ошибка сохранения файла квитанции' });
   }
 });
 
-// Get user's bookings
-bookingsRouter.get('/my', (req, res) => {
-  try {
-    const currentUserId = req.headers['x-user-id'] || 1;
-    const bookings = db.prepare(`
-      SELECT b.*, e.title as event_title, e.date_time, e.location, e.image_url
-      FROM bookings b
-      JOIN events e ON e.id = b.event_id
-      WHERE b.user_id = ?
-      ORDER BY b.created_at DESC
-    `).all(currentUserId);
+/**
+ * Create Booking (SBP or 1000 Bonus Payment)
+ */
+bookingsRouter.post('/create', async (req, res) => {
+  const { eventId, userId, paymentMethod, receiptUrl } = req.body;
 
-    return res.json(bookings);
-  } catch (error: any) {
-    console.error('User bookings error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to fetch bookings' });
+  if (!eventId || !userId || !paymentMethod) {
+    return res.status(400).json({ error: 'Укажите событие, пользователя и метод оплаты' });
   }
+
+  const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as any;
+  if (!event) {
+    return res.status(404).json({ error: 'Пикник не найден' });
+  }
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
+  if (!user) {
+    return res.status(404).json({ error: 'Пользователь не найден' });
+  }
+
+  // Check if user already booked
+  const existing = db.prepare(`
+    SELECT * FROM bookings WHERE event_id = ? AND user_id = ?
+  `).get(eventId, userId) as any;
+
+  if (existing && existing.status === 'confirmed') {
+    return res.status(400).json({ error: 'Вы уже записаны на этот пикник!' });
+  }
+
+  // Payment Option A: Pay with 1000 Bonuses
+  if (paymentMethod === 'bonus_1000') {
+    if ((user.bonus_balance || 0) < 1000) {
+      return res.status(400).json({ error: 'Недостаточно бонусов (нужно 1 000 бонусов)' });
+    }
+
+    // Deduct 1000 bonuses
+    db.prepare(`
+      UPDATE users 
+      SET bonus_balance = bonus_balance - 1000,
+          pnc_balance = pnc_balance - 1000,
+          total_attended_baths = total_attended_baths + 1,
+          attendance_streak = attendance_streak + 1
+      WHERE id = ?
+    `).run(userId);
+
+    // Update statuses 2 & 3
+    const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
+    if (updatedUser.attendance_streak >= 3 && !updatedUser.status_2) {
+      db.prepare('UPDATE users SET status_2 = 1 WHERE id = ?').run(userId);
+    }
+    if (updatedUser.total_attended_baths >= 10 && !updatedUser.status_3) {
+      db.prepare('UPDATE users SET status_3 = 1 WHERE id = ?').run(userId);
+    }
+
+    db.prepare(`
+      INSERT INTO bonus_transactions (user_id, amount, reason, type)
+      VALUES (?, -1000, 'Оплата бесплатного посещения Банного Пикника', 'booking_payment')
+    `).run(userId);
+
+    let bookingId: number;
+    if (existing) {
+      db.prepare(`
+        UPDATE bookings SET payment_method = 'bonus_1000', status = 'confirmed', receipt_url = NULL WHERE id = ?
+      `).run(existing.id);
+      bookingId = existing.id;
+    } else {
+      const ins = db.prepare(`
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status)
+        VALUES (?, ?, 'bonus_1000', NULL, 'confirmed')
+      `).run(eventId, userId);
+      bookingId = Number(ins.lastInsertRowid);
+    }
+
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+    return res.json({
+      success: true,
+      message: 'Вы успешно записаны за 1 000 бонусов!',
+      booking
+    });
+  }
+
+  // Payment Option B: SBP with Receipt
+  if (paymentMethod === 'sbp') {
+    if (!receiptUrl || typeof receiptUrl !== 'string') {
+      return res.status(400).json({ error: 'Пожалуйста, прикрепите скриншот или чек об оплате' });
+    }
+
+    let bookingId: number;
+    if (existing) {
+      db.prepare(`
+        UPDATE bookings SET payment_method = 'sbp', receipt_url = ?, status = 'pending_verification' WHERE id = ?
+      `).run(receiptUrl, existing.id);
+      bookingId = existing.id;
+    } else {
+      const ins = db.prepare(`
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status)
+        VALUES (?, ?, 'sbp', ?, 'pending_verification')
+      `).run(eventId, userId, receiptUrl);
+      bookingId = Number(ins.lastInsertRowid);
+    }
+
+    // Send push with receipt to Admins in Telegram
+    sendReceiptToAdmins(
+      bookingId,
+      user.full_name,
+      user.contact || `@${user.username || 'user'}`,
+      event.date,
+      event.price_rub || 5000,
+      receiptUrl
+    ).catch(e => console.error('Failed to notify admins of receipt:', e));
+
+    const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
+    return res.json({
+      success: true,
+      message: 'Квитанция отправлена на проверку администратору!',
+      booking
+    });
+  }
+
+  return res.status(400).json({ error: 'Неизвестный способ оплаты' });
 });

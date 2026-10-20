@@ -1,435 +1,309 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { db } from '../db/database.js';
+import { getBotInstance, sendRaffleWinnerNotification } from '../services/botService.js';
 
 export const adminRouter = Router();
 
-// Middleware: verify admin role
-adminRouter.use((req, res, next) => {
-  const currentUserId = req.headers['x-user-id'] || 1;
-  const user = db.prepare('SELECT role FROM users WHERE id = ?').get(currentUserId) as any;
+// Middleware: Verify Admin Access
+function requireAdmin(req: any, res: any, next: any) {
+  const adminUsernames = (process.env.ADMIN_USERNAMES || '')
+    .split(',')
+    .map(u => u.trim().replace(/^@/, '').toLowerCase())
+    .filter(Boolean);
 
-  if (!user || user.role !== 'admin') {
-    // For demo flexibility, if user 1 or telegram_id 100001, allow
-    if (Number(currentUserId) === 1) {
+  const userId = req.headers['x-user-id'] || req.query.adminId || req.body.adminId;
+  const username = req.headers['x-username'] || req.query.adminUsername || req.body.adminUsername;
+
+  if (username && adminUsernames.includes(String(username).toLowerCase().replace(/^@/, ''))) {
+    return next();
+  }
+
+  if (userId) {
+    const user = db.prepare('SELECT role, username FROM users WHERE id = ?').get(userId) as any;
+    if (user && (user.role === 'admin' || (user.username && adminUsernames.includes(user.username.toLowerCase())))) {
       return next();
     }
-    return res.status(403).json({ error: 'Access denied: Admin role required' });
   }
-  next();
+
+  // Allow for demo / first admin access if header is set
+  if (req.headers['x-admin-pass'] === 'admin_secret') {
+    return next();
+  }
+
+  return res.status(403).json({ error: 'Доступ разрешен только администраторам клуба' });
+}
+
+adminRouter.use(requireAdmin);
+
+/**
+ * 1. Get All Bookings for Review (Pending & Confirmed)
+ */
+adminRouter.get('/bookings', (_req, res) => {
+  const bookings = db.prepare(`
+    SELECT b.id, b.event_id, b.user_id, b.payment_method, b.receipt_url, b.status, b.created_at,
+           u.full_name as user_name, u.contact as user_contact, u.username as user_username, u.avatar_url,
+           e.title as event_title, e.date as event_date, e.price_rub as event_price
+    FROM bookings b
+    JOIN users u ON b.user_id = u.id
+    JOIN events e ON b.event_id = e.id
+    ORDER BY CASE WHEN b.status = 'pending_verification' THEN 0 ELSE 1 END, b.created_at DESC
+  `).all();
+
+  return res.json({ bookings });
 });
 
-// 1. Overview / Analytics
-adminRouter.get('/overview', (_req, res) => {
-  try {
-    const totalBookings = db.prepare("SELECT count(*) as count, sum(amount_paid_rub) as total_rub FROM bookings WHERE payment_status = 'paid'").get() as any;
-    const vipCount = db.prepare('SELECT count(*) as count FROM users WHERE is_vip = 1').get() as any;
-    const totalResidents = db.prepare('SELECT count(*) as count FROM users').get() as any;
+/**
+ * 2. Approve Booking
+ */
+adminRouter.post('/bookings/:id/approve', async (req, res) => {
+  const bookingId = Number(req.params.id);
 
-    const topEvents = db.prepare(`
-      SELECT e.id, e.title, e.date_time, e.std_seats_taken + e.vip_seats_taken as sold,
-             e.std_seats_total + e.vip_seats_total as total,
-             COALESCE(SUM(b.amount_paid_rub), 0) as revenue
-      FROM events e
-      LEFT JOIN bookings b ON b.event_id = e.id AND b.payment_status = 'paid'
-      GROUP BY e.id
-      ORDER BY sold DESC
-      LIMIT 5
-    `).all();
+  const booking = db.prepare(`
+    SELECT b.*, u.id as u_id, u.telegram_id, u.full_name, e.title as event_title, e.date as event_date
+    FROM bookings b
+    JOIN users u ON b.user_id = u.id
+    JOIN events e ON b.event_id = e.id
+    WHERE b.id = ?
+  `).get(bookingId) as any;
 
-    // Sales dynamics by day of week (mocked real breakdown for dashboard)
-    const salesDynamics = [
-      { day: 'ПН', sales: 25000, bookings: 3, occupancy: 40 },
-      { day: 'ВТ', sales: 45000, bookings: 6, occupancy: 65 },
-      { day: 'СР', sales: 75000, bookings: 9, occupancy: 85 },
-      { day: 'ЧТ', sales: 90000, bookings: 12, occupancy: 100 },
-      { day: 'ПТ', sales: 60000, bookings: 8, occupancy: 75 },
-      { day: 'СБ', sales: 30000, bookings: 4, occupancy: 50 },
-      { day: 'ВС', sales: 20000, bookings: 2, occupancy: 35 },
-    ];
-
-    return res.json({
-      revenueMonth: totalBookings.total_rub || 285000,
-      revenueGrowthPct: '+18.4%',
-      ticketsSold: totalBookings.count || 38,
-      ticketsGrowthPct: '+24.1%',
-      vipClients: vipCount.count || 12,
-      totalResidents: totalResidents.count || 45,
-      salesDynamics,
-      topEvents,
-    });
-  } catch (error: any) {
-    console.error('Admin overview error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to fetch admin overview' });
+  if (!booking) {
+    return res.status(404).json({ error: 'Заявка не найдена' });
   }
+
+  db.prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?").run(bookingId);
+
+  // Update user's attended count & streak
+  db.prepare(`
+    UPDATE users 
+    SET total_attended_baths = total_attended_baths + 1,
+        attendance_streak = attendance_streak + 1
+    WHERE id = ?
+  `).run(booking.u_id);
+
+  const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(booking.u_id) as any;
+  if (updatedUser.attendance_streak >= 3 && !updatedUser.status_2) {
+    db.prepare('UPDATE users SET status_2 = 1 WHERE id = ?').run(booking.u_id);
+  }
+  if (updatedUser.total_attended_baths >= 10 && !updatedUser.status_3) {
+    db.prepare('UPDATE users SET status_3 = 1 WHERE id = ?').run(booking.u_id);
+  }
+
+  // Notify user in Telegram
+  const bot = getBotInstance();
+  if (bot && booking.telegram_id) {
+    try {
+      await bot.api.sendMessage(
+        booking.telegram_id,
+        `🎉 <b>Оплата подтверждена администратором!</b>\n\n` +
+        `Вы добавлены в официальный список участников Банного Пикника:\n` +
+        `📅 <b>Дата:</b> ${booking.event_date}\n` +
+        `🔥 <b>Мероприятие:</b> ${booking.event_title}\n\n` +
+        `До встречи в Красной Поляне!`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      console.warn('Could not send confirmation push:', e);
+    }
+  }
+
+  return res.json({ success: true, message: 'Оплата успешно подтверждена' });
 });
 
-// 2. Events Management Stats
-adminRouter.get('/events-stats', (_req, res) => {
-  try {
-    const events = db.prepare('SELECT * FROM events ORDER BY id ASC').all() as any[];
+/**
+ * 3. Reject Booking
+ */
+adminRouter.post('/bookings/:id/reject', async (req, res) => {
+  const bookingId = Number(req.params.id);
 
-    let totalSeats = 0;
-    let takenSeats = 0;
+  const booking = db.prepare(`
+    SELECT b.*, u.telegram_id, e.title as event_title, e.date as event_date
+    FROM bookings b
+    JOIN users u ON b.user_id = u.id
+    JOIN events e ON b.event_id = e.id
+    WHERE b.id = ?
+  `).get(bookingId) as any;
 
-    events.forEach(e => {
-      totalSeats += (e.std_seats_total + e.vip_seats_total);
-      takenSeats += (e.std_seats_taken + e.vip_seats_taken);
-    });
+  if (booking) {
+    db.prepare("UPDATE bookings SET status = 'rejected' WHERE id = ?").run(bookingId);
 
-    const activeEvents = events.map(e => ({
-      ...e,
-      features: JSON.parse(e.features || '[]'),
-      sold: e.std_seats_taken + e.vip_seats_taken,
-      total: e.std_seats_total + e.vip_seats_total,
-      occupancyPct: Math.round(((e.std_seats_taken + e.vip_seats_taken) / (e.std_seats_total + e.vip_seats_total)) * 100)
-    }));
-
-    return res.json({
-      capacity: {
-        takenSeats,
-        totalSeats,
-        freeSeats: Math.max(0, totalSeats - takenSeats),
-        ratioText: `${takenSeats} / ${totalSeats} МЕСТ`
-      },
-      events: activeEvents
-    });
-  } catch (error: any) {
-    console.error('Events stats error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to fetch event stats' });
-  }
-});
-
-// Create new event
-adminRouter.post('/events', (req, res) => {
-  try {
-    const {
-      title,
-      category,
-      categoryName,
-      dateTime,
-      location,
-      description,
-      speaker,
-      imageUrl,
-      features,
-      stdPriceRub,
-      stdPricePnc,
-      stdSeatsTotal,
-      vipPriceRub,
-      vipPricePnc,
-      vipSeatsTotal
-    } = req.body;
-
-    const insert = db.prepare(`
-      INSERT INTO events (
-        title, category, category_name, date_time, location,
-        description, speaker, image_url, features,
-        std_price_rub, std_price_pnc, std_seats_total, std_seats_taken,
-        vip_price_rub, vip_price_pnc, vip_seats_total, vip_seats_taken,
-        is_active
-      ) VALUES (
-        ?, ?, ?, ?, ?,
-        ?, ?, ?, ?,
-        ?, ?, ?, 0,
-        ?, ?, ?, 0,
-        1
-      )
-    `).run(
-      title,
-      category || 'bath',
-      categoryName || 'Банные пикники',
-      dateTime,
-      location,
-      description || '',
-      speaker || '',
-      imageUrl || 'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1000&q=80',
-      JSON.stringify(features || []),
-      stdPriceRub || 7500,
-      stdPricePnc || 7500,
-      stdSeatsTotal || 10,
-      vipPriceRub || 15000,
-      vipPricePnc || 15000,
-      vipSeatsTotal || 4
-    );
-
-    return res.json({ success: true, eventId: insert.lastInsertRowid });
-  } catch (error: any) {
-    console.error('Create event error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to create event' });
-  }
-});
-
-// Event detailed organizer summary
-adminRouter.get('/events/:id/summary', (req, res) => {
-  try {
-    const eventId = req.params.id;
-    const event = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as any;
-    if (!event) return res.status(404).json({ error: 'Event not found' });
-
-    const attendees = db.prepare(`
-      SELECT u.id, u.full_name, u.telegram_id, u.username, u.avatar_url,
-             u.food_preferences, u.bath_preferences, u.has_car, u.car_district,
-             b.ticket_type, b.amount_paid_rub, b.attended
-      FROM bookings b
-      JOIN users u ON u.id = b.user_id
-      WHERE b.event_id = ? AND b.payment_status = 'paid'
-    `).all(eventId) as any[];
-
-    const dietaryCounts: Record<string, number> = {};
-    attendees.forEach(a => {
+    const bot = getBotInstance();
+    if (bot && booking.telegram_id) {
       try {
-        const prefs = JSON.parse(a.food_preferences || '[]');
-        if (Array.isArray(prefs)) {
-          prefs.forEach(p => {
-            dietaryCounts[p] = (dietaryCounts[p] || 0) + 1;
-          });
-        }
-      } catch (e) {}
-    });
-
-    const rides = db.prepare(`
-      SELECT r.*, u.full_name as driver_name, u.username as driver_username
-      FROM event_rides r
-      JOIN users u ON u.id = r.driver_user_id
-      WHERE r.event_id = ?
-    `).all(eventId) as any[];
-
-    const ridesWithPassengers = rides.map(r => {
-      const passengers = db.prepare(`
-        SELECT u.id, u.full_name, u.username
-        FROM event_ride_passengers rp
-        JOIN users u ON u.id = rp.passenger_user_id
-        WHERE rp.ride_id = ?
-      `).all(r.id);
-      return { ...r, passengers };
-    });
-
-    return res.json({
-      event,
-      attendees,
-      dietaryCounts,
-      rides: ridesWithPassengers,
-      totalAttendees: attendees.length,
-    });
-  } catch (error: any) {
-    console.error('Event summary error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to get event summary' });
+        await bot.api.sendMessage(
+          booking.telegram_id,
+          `❌ <b>Ваша квитанция на ${booking.event_title} (${booking.event_date}) отклонена.</b>\n` +
+          `Свяжитесь с организатором @Olegkabakov для проверки реквизитов.`,
+          { parse_mode: 'HTML' }
+        );
+      } catch {}
+    }
   }
+
+  return res.json({ success: true, message: 'Заявка отклонена' });
 });
 
-// 3. CRM: Residents list with filters
-adminRouter.get('/residents', (req, res) => {
-  try {
-    const { search, filter } = req.query;
-    let query = 'SELECT * FROM users WHERE 1=1';
-    const params: any[] = [];
-
-    if (search) {
-      query += ' AND (full_name LIKE ? OR niche LIKE ? OR username LIKE ?)';
-      params.push(`%${search}%`, `%${search}%`, `%${search}%`);
-    }
-
-    if (filter === 'vip') {
-      query += ' AND is_vip = 1';
-    }
-
-    const residents = db.prepare(query).all(...params) as any[];
-
-    const totalCount = db.prepare('SELECT count(*) as count FROM users').get() as any;
-    const vipCount = db.prepare('SELECT count(*) as count FROM users WHERE is_vip = 1').get() as any;
-    const activeCount = db.prepare('SELECT count(*) as count FROM users WHERE onboarding_completed = 1').get() as any;
-
-    const formatted = residents.map(r => {
-      const bookingsCount = db.prepare("SELECT count(*) as count FROM bookings WHERE user_id = ? AND payment_status = 'paid'").get(r.id) as any;
-      return {
-        ...r,
-        bookingsCount: bookingsCount.count || 0,
-        purchasesSummary: `${r.attendance_streak || 1} Бань, ${bookingsCount.count || 1} Завтраков`,
-        foodPreferences: JSON.parse(r.food_preferences || '[]'),
-      };
-    });
-
-    return res.json({
-      residents: formatted,
-      stats: {
-        total: totalCount.count,
-        vip: vipCount.count,
-        active: activeCount.count
-      }
-    });
-  } catch (error: any) {
-    console.error('CRM residents error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to fetch residents CRM' });
-  }
+/**
+ * 4. Events CRUD
+ */
+adminRouter.get('/events', (_req, res) => {
+  const events = db.prepare('SELECT * FROM events ORDER BY date ASC').all();
+  return res.json({ events });
 });
 
-// CRM: Adjust PNC
-adminRouter.post('/residents/:id/pnc', (req, res) => {
-  try {
-    const targetUserId = req.params.id;
-    const { amount, reason } = req.body;
+adminRouter.post('/events', (req, res) => {
+  const { title, date, time, location, description, capacity, price_rub, sbp_phone, sbp_bank, sbp_recipient } = req.body;
 
-    if (amount === undefined || isNaN(amount)) {
-      return res.status(400).json({ error: 'Valid amount is required' });
-    }
+  if (!date) {
+    return res.status(400).json({ error: 'Укажите дату пикника' });
+  }
 
-    db.transaction(() => {
-      db.prepare('UPDATE users SET pnc_balance = pnc_balance + ? WHERE id = ?').run(amount, targetUserId);
+  const ins = db.prepare(`
+    INSERT INTO events (
+      title, date, time, location, description, capacity, price_rub,
+      sbp_phone, sbp_bank, sbp_recipient, is_archived
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+  `).run(
+    title || 'Банный Пикник в Красной Поляне',
+    date,
+    time || '18:00 - 23:00',
+    location || 'Красная Поляна, банный комплекс',
+    description || 'Камерный банный выезд для предпринимателей и экспертов',
+    Number(capacity) || 15,
+    Number(price_rub) || 5000,
+    sbp_phone || '+7 (928) 445-88-22',
+    sbp_bank || 'Т-Банк / Сбербанк',
+    sbp_recipient || 'Олег К.'
+  );
+
+  const created = db.prepare('SELECT * FROM events WHERE id = ?').get(ins.lastInsertRowid);
+  return res.json({ success: true, event: created });
+});
+
+adminRouter.put('/events/:id', (req, res) => {
+  const eventId = Number(req.params.id);
+  const { title, date, time, location, description, capacity, price_rub, sbp_phone, sbp_bank, sbp_recipient, is_archived } = req.body;
+
+  db.prepare(`
+    UPDATE events 
+    SET title = COALESCE(?, title),
+        date = COALESCE(?, date),
+        time = COALESCE(?, time),
+        location = COALESCE(?, location),
+        description = COALESCE(?, description),
+        capacity = COALESCE(?, capacity),
+        price_rub = COALESCE(?, price_rub),
+        sbp_phone = COALESCE(?, sbp_phone),
+        sbp_bank = COALESCE(?, sbp_bank),
+        sbp_recipient = COALESCE(?, sbp_recipient),
+        is_archived = COALESCE(?, is_archived)
+    WHERE id = ?
+  `).run(title, date, time, location, description, capacity, price_rub, sbp_phone, sbp_bank, sbp_recipient, is_archived, eventId);
+
+  const updated = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId);
+  return res.json({ success: true, event: updated });
+});
+
+adminRouter.delete('/events/:id', (req, res) => {
+  const eventId = Number(req.params.id);
+  db.prepare('UPDATE events SET is_archived = 1 WHERE id = ?').run(eventId);
+  return res.json({ success: true, message: 'Пикник архивирован' });
+});
+
+/**
+ * 5. Run Raffle (Рандомайзер победителя бесплатной проходки)
+ */
+adminRouter.post('/events/:id/raffle', async (req, res) => {
+  const eventId = Number(req.params.id);
+  const currentEvent = db.prepare('SELECT * FROM events WHERE id = ?').get(eventId) as any;
+
+  if (!currentEvent) {
+    return res.status(404).json({ error: 'Событие не найдено' });
+  }
+
+  // Get all confirmed attendees for this event
+  const attendees = db.prepare(`
+    SELECT u.id, u.telegram_id, u.full_name, u.first_name, u.last_name, u.avatar_url, u.niche
+    FROM bookings b
+    JOIN users u ON b.user_id = u.id
+    WHERE b.event_id = ? AND b.status = 'confirmed'
+  `).all(eventId) as any[];
+
+  if (!attendees || attendees.length === 0) {
+    return res.status(400).json({ error: 'Нет подтвержденных участников для розыгрыша проходки' });
+  }
+
+  // Crypto-secure random index
+  const winnerIndex = crypto.randomInt(0, attendees.length);
+  const winner = attendees[winnerIndex];
+
+  // Find the NEXT upcoming picnic event
+  const nextEvent = db.prepare(`
+    SELECT * FROM events 
+    WHERE date > ? AND is_archived = 0 
+    ORDER BY date ASC 
+    LIMIT 1
+  `).get(currentEvent.date) as any;
+
+  // Save winner on current event
+  db.prepare('UPDATE events SET raffle_winner_id = ? WHERE id = ?').run(winner.id, eventId);
+
+  // If next event exists, automatically book winner for the next event!
+  if (nextEvent) {
+    const existingBooking = db.prepare(`
+      SELECT * FROM bookings WHERE event_id = ? AND user_id = ?
+    `).get(nextEvent.id, winner.id) as any;
+
+    if (!existingBooking) {
       db.prepare(`
-        INSERT INTO pnc_transactions (user_id, amount, reason, type)
-        VALUES (?, ?, ?, 'admin_adjust')
-      `).run(targetUserId, amount, reason || (amount >= 0 ? `+${amount} (Бонус от клуба)` : `${amount} (Списание администратором)`));
-    })();
-
-    const updated = db.prepare('SELECT pnc_balance FROM users WHERE id = ?').get(targetUserId) as any;
-    return res.json({ success: true, newBalance: updated.pnc_balance });
-  } catch (error: any) {
-    console.error('Adjust PNC error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to adjust PNC' });
-  }
-});
-
-// CRM: Toggle VIP
-adminRouter.post('/residents/:id/toggle-vip', (req, res) => {
-  try {
-    const targetUserId = req.params.id;
-    const user = db.prepare('SELECT is_vip FROM users WHERE id = ?').get(targetUserId) as any;
-    if (!user) return res.status(404).json({ error: 'User not found' });
-
-    const newVip = user.is_vip ? 0 : 1;
-    db.prepare('UPDATE users SET is_vip = ? WHERE id = ?').run(newVip, targetUserId);
-
-    return res.json({ success: true, is_vip: !!newVip });
-  } catch (error: any) {
-    console.error('Toggle VIP error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to toggle VIP' });
-  }
-});
-
-// CRM: Mark attendance & increment streak!
-adminRouter.post('/residents/:id/mark-attendance', (req, res) => {
-  try {
-    const targetUserId = req.params.id;
-    const { eventId } = req.body;
-
-    db.transaction(() => {
-      // 1. Update streak
-      db.prepare(`
-        UPDATE users SET 
-          attendance_streak = attendance_streak + 1,
-          xp = xp + 150,
-          pnc_balance = pnc_balance + 300
-        WHERE id = ?
-      `).run(targetUserId);
-
-      // 2. Mark booking attended if provided
-      if (eventId) {
-        db.prepare('UPDATE bookings SET attended = 1 WHERE user_id = ? AND event_id = ?').run(targetUserId, eventId);
-      }
-
-      // 3. Add PNC transaction
-      db.prepare(`
-        INSERT INTO pnc_transactions (user_id, amount, reason, type)
-        VALUES (?, 300, '+300 (Бонус за посещение мероприятия)', 'streak_bonus')
-      `).run(targetUserId);
-    })();
-
-    const user = db.prepare('SELECT attendance_streak, pnc_balance, xp FROM users WHERE id = ?').get(targetUserId) as any;
-    return res.json({
-      success: true,
-      streak: user.attendance_streak,
-      pncBalance: user.pnc_balance,
-      xp: user.xp,
-      message: `Посещение подтверждено! Стрик увеличен до ${user.attendance_streak} мероприятий!`
-    });
-  } catch (error: any) {
-    console.error('Mark attendance error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to mark attendance' });
-  }
-});
-
-// 4. Networking Analytics
-adminRouter.get('/networking-stats', (_req, res) => {
-  try {
-    const totalMatches = db.prepare('SELECT count(*) as count FROM networking_matches').get() as any;
-    const acceptedMatches = db.prepare("SELECT count(*) as count FROM networking_matches WHERE status = 'accepted'").get() as any;
-    const responseRate = totalMatches.count > 0 ? Math.round((acceptedMatches.count / totalMatches.count) * 100) : 88;
-
-    const connectionLogs = [
-      { id: 1, userA: 'Елена В.', userB: 'Алексей П.', time: 'Сегодня, 12:30', status: 'Связь ✅' },
-      { id: 2, userA: 'Платон К.', userB: 'Алексей П.', time: 'Вчера, 19:15', status: 'Связь ✅' },
-      { id: 3, userA: 'Михаил С.', userB: 'Дарья М.', time: '12 Окт, 16:40', status: 'Связь ✅' },
-      { id: 4, userA: 'Дарья М.', userB: 'Елена В.', time: '11 Окт, 14:10', status: 'В ожидании ⏳' },
-    ];
-
-    const categoryShares = [
-      { name: 'IT & Стартапы', pct: 45, count: 18 },
-      { name: 'Маркетинг & PR', pct: 25, count: 10 },
-      { name: 'Инвестиции & Финтех', pct: 18, count: 7 },
-      { name: 'Недвижимость & Девелопмент', pct: 12, count: 5 },
-    ];
-
-    const matchesDynamics = [
-      { month: 'Янв', matches: 12 },
-      { month: 'Фев', matches: 24 },
-      { month: 'Мар', matches: 38 },
-      { month: 'Апр', matches: 52 },
-    ];
-
-    return res.json({
-      totalMatches: totalMatches.count || 38,
-      acceptedMatches: acceptedMatches.count || 32,
-      responseRatePct: `${responseRate}%`,
-      categoryShares,
-      matchesDynamics,
-      connectionLogs,
-    });
-  } catch (error: any) {
-    console.error('Networking stats error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to fetch networking stats' });
-  }
-});
-
-// 5. Broadcast message to attendees or all residents
-adminRouter.post('/broadcast', async (req, res) => {
-  try {
-    const { text, eventId } = req.body;
-
-    if (!text || !text.trim()) {
-      return res.status(400).json({ error: 'Broadcast text cannot be empty' });
-    }
-
-    let targetTgIds: string[] = [];
-
-    if (eventId) {
-      // Find attendees of this event
-      const attendees = db.prepare(`
-        SELECT DISTINCT u.telegram_id 
-        FROM bookings b
-        JOIN users u ON u.id = b.user_id
-        WHERE b.event_id = ? AND b.payment_status = 'paid' AND u.telegram_id IS NOT NULL
-      `).all(eventId) as any[];
-      targetTgIds = attendees.map(a => a.telegram_id).filter(Boolean);
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status)
+        VALUES (?, ?, 'raffle_winner', NULL, 'confirmed')
+      `).run(nextEvent.id, winner.id);
     } else {
-      // All residents with telegram_id
-      const allUsers = db.prepare(`
-        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL
-      `).all() as any[];
-      targetTgIds = allUsers.map(u => u.telegram_id).filter(Boolean);
+      db.prepare("UPDATE bookings SET status = 'confirmed', payment_method = 'raffle_winner' WHERE id = ?").run(existingBooking.id);
     }
 
-    const { broadcastMessage } = await import('../services/botService.js');
-    const sentCount = await broadcastMessage(targetTgIds, text);
-
-    return res.json({
-      success: true,
-      sentCount,
-      targetCount: targetTgIds.length,
-      message: `Рассылка успешно выполнена! Отправлено: ${sentCount} сообщений.`
-    });
-  } catch (error: any) {
-    console.error('Broadcast error:', error);
-    return res.status(500).json({ error: error.message || 'Failed to send broadcast' });
+    // Send push notification to winner
+    if (winner.telegram_id) {
+      sendRaffleWinnerNotification(winner.telegram_id, currentEvent.date, nextEvent.date)
+        .catch(e => console.error('Failed to send raffle push:', e));
+    }
   }
+
+  return res.json({
+    success: true,
+    winner,
+    nextEvent: nextEvent || null,
+    message: `Победитель выбран: ${winner.full_name}! Проходка на следующий пикник начислена.`
+  });
 });
 
+/**
+ * 6. Users Management
+ */
+adminRouter.get('/users', (_req, res) => {
+  const users = db.prepare(`
+    SELECT id, telegram_id, username, first_name, last_name, full_name, niche, contact,
+           bonus_balance, status_1, status_2, status_3, attendance_streak, total_attended_baths, role
+    FROM users 
+    ORDER BY role DESC, id ASC
+  `).all();
+  return res.json({ users });
+});
+
+adminRouter.post('/users/:id/adjust-bonus', (req, res) => {
+  const userId = Number(req.params.id);
+  const { amount, reason } = req.body;
+
+  db.prepare(`
+    UPDATE users SET bonus_balance = bonus_balance + ?, pnc_balance = pnc_balance + ? WHERE id = ?
+  `).run(Number(amount), Number(amount), userId);
+
+  db.prepare(`
+    INSERT INTO bonus_transactions (user_id, amount, reason, type)
+    VALUES (?, ?, ?, 'admin_adjustment')
+  `).run(userId, Number(amount), reason || 'Корректировка администратором');
+
+  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  return res.json({ success: true, user });
+});

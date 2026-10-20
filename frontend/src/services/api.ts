@@ -1,299 +1,213 @@
-import { User, ClubEvent, Ride, Resident, PncTransaction } from '../types.js';
+import { User, PicnicEvent, BookingAdminItem, ReferralItem, BonusTransaction } from '../types';
 
 const API_BASE = '/api';
 
-class ApiClient {
-  private currentUserId: number = 1;
+async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const storedUser = localStorage.getItem('picnics_user');
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    ...(options.headers as Record<string, string> || {})
+  };
 
-  setUserId(id: number) {
-    this.currentUserId = id;
-    localStorage.setItem('picnics_user_id', id.toString());
+  if (storedUser) {
+    try {
+      const user = JSON.parse(storedUser);
+      if (user.id) headers['x-user-id'] = String(user.id);
+      if (user.username) headers['x-username'] = user.username;
+      if (user.role) headers['x-user-role'] = user.role;
+    } catch {}
   }
 
-  getUserId(): number {
-    const saved = localStorage.getItem('picnics_user_id');
-    if (saved) return parseInt(saved, 10);
-    return this.currentUserId;
+  const response = await fetch(`${API_BASE}${endpoint}`, {
+    ...options,
+    headers
+  });
+
+  const data = await response.json().catch(() => ({}));
+
+  if (!response.ok) {
+    const error: any = new Error(data?.error || `HTTP error ${response.status}`);
+    error.response = { data, status: response.status };
+    throw error;
   }
 
-  private getHeaders(): HeadersInit {
-    return {
-      'Content-Type': 'application/json',
-      'x-user-id': this.getUserId().toString(),
-    };
-  }
-
-  // Auth
-  async loginTelegram(initData: string, demoUserId?: number): Promise<{ user: User; token: string }> {
-    const res = await fetch(`${API_BASE}/auth/telegram`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ initData, demoUserId }),
-    });
-    if (!res.ok) throw new Error('Auth failed');
-    const data = await res.json();
-    this.setUserId(data.user.id);
-    return data;
-  }
-
-  async getMe(): Promise<User> {
-    const res = await fetch(`${API_BASE}/auth/me`, {
-      headers: this.getHeaders(),
-    });
-    if (!res.ok) throw new Error('Failed to fetch user');
-    return res.json();
-  }
-
-  async getDemoUsers(): Promise<User[]> {
-    const res = await fetch(`${API_BASE}/auth/demo-users`);
-    return res.json();
-  }
-
-  // Onboarding
-  async completeOnboarding(data: any): Promise<{ success: boolean; user: User; bonusAwarded: number }> {
-    const res = await fetch(`${API_BASE}/onboarding/complete`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Failed to complete onboarding');
-    }
-    return res.json();
-  }
-
-  // Events
-  async getEvents(category?: string): Promise<ClubEvent[]> {
-    const url = category && category !== 'all' ? `${API_BASE}/events?category=${category}` : `${API_BASE}/events`;
-    const res = await fetch(url, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async getEvent(id: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/events/${id}`, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error('Event not found');
-    return res.json();
-  }
-
-  // Bookings
-  async bookTicket(data: {
-    eventId: number;
-    ticketType: 'standard' | 'vip';
-    quantity: number;
-    usePncDiscount: boolean;
-    paymentMethod: 'card' | 'prodamus' | 'pnc';
-  }): Promise<any> {
-    const res = await fetch(`${API_BASE}/bookings`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Booking failed');
-    }
-    return res.json();
-  }
-
-  async getMyBookings(): Promise<any[]> {
-    const res = await fetch(`${API_BASE}/bookings/my`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  // Rides / Carpooling
-  async getRides(eventId: number): Promise<Ride[]> {
-    const res = await fetch(`${API_BASE}/rides?eventId=${eventId}`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async createRide(data: {
-    eventId: number;
-    departurePlace: string;
-    departureTime: string;
-    seatsTotal: number;
-    comment: string;
-  }): Promise<any> {
-    const res = await fetch(`${API_BASE}/rides`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    });
-    if (!res.ok) throw new Error('Failed to create ride');
-    return res.json();
-  }
-
-  async joinRide(rideId: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/rides/${rideId}/join`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Failed to join ride');
-    }
-    return res.json();
-  }
-
-  // Networking
-  async getResidents(params?: { search?: string; niche?: string; location?: string; filter?: string }): Promise<Resident[]> {
-    const query = new URLSearchParams(params as any).toString();
-    const res = await fetch(`${API_BASE}/networking/residents?${query}`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async getAiMatches(): Promise<any[]> {
-    const res = await fetch(`${API_BASE}/networking/ai-matches`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async sendMatchRequest(targetUserId: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/networking/match-request`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ targetUserId }),
-    });
-    return res.json();
-  }
-
-  async toggleSaveContact(targetUserId: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/networking/save-contact`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ targetUserId }),
-    });
-    return res.json();
-  }
-
-  // Profile
-  async getProfile(): Promise<any> {
-    const res = await fetch(`${API_BASE}/profile/details`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async updateProfile(data: any): Promise<any> {
-    const res = await fetch(`${API_BASE}/profile/update`, {
-      method: 'PUT',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    });
-    return res.json();
-  }
-
-  // Admin
-  async getAdminOverview(): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/overview`, { headers: this.getHeaders() });
-    if (!res.ok) throw new Error('Forbidden');
-    return res.json();
-  }
-
-  async getAdminEventsStats(): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/events-stats`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async createAdminEvent(data: any): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/events`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify(data),
-    });
-    return res.json();
-  }
-
-  async getAdminEventSummary(id: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/events/${id}/summary`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async getAdminResidents(params?: { search?: string; filter?: string }): Promise<any> {
-    const query = new URLSearchParams(params as any).toString();
-    const res = await fetch(`${API_BASE}/admin/residents?${query}`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async adjustAdminPnc(targetUserId: number, amount: number, reason: string): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/residents/${targetUserId}/pnc`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ amount, reason }),
-    });
-    return res.json();
-  }
-
-  async toggleAdminVip(targetUserId: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/residents/${targetUserId}/toggle-vip`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-    });
-    return res.json();
-  }
-
-  async markAttendance(targetUserId: number, eventId?: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/residents/${targetUserId}/mark-attendance`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ eventId }),
-    });
-    return res.json();
-  }
-
-  async getAdminNetworkingStats(): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/networking-stats`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  // Shop & Gamification
-  async getShopItems(): Promise<any[]> {
-    const res = await fetch(`${API_BASE}/shop/items`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async purchaseShopItem(itemId: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/shop/purchase`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ itemId }),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Failed to purchase item');
-    }
-    return res.json();
-  }
-
-  async getGamification(): Promise<any> {
-    const res = await fetch(`${API_BASE}/shop/gamification`, { headers: this.getHeaders() });
-    return res.json();
-  }
-
-  async leaveReview(reviewText: string, rating: number = 5): Promise<any> {
-    const res = await fetch(`${API_BASE}/profile/leave-review`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ reviewText, rating }),
-    });
-    if (!res.ok) throw new Error('Failed to submit review');
-    return res.json();
-  }
-
-  async sendAdminBroadcast(text: string, eventId?: number): Promise<any> {
-    const res = await fetch(`${API_BASE}/admin/broadcast`, {
-      method: 'POST',
-      headers: this.getHeaders(),
-      body: JSON.stringify({ text, eventId }),
-    });
-    if (!res.ok) {
-      const err = await res.json();
-      throw new Error(err.error || 'Failed to send broadcast');
-    }
-    return res.json();
-  }
-
-  async getConfig(): Promise<any> {
-    const res = await fetch(`${API_BASE}/auth/config`);
-    return res.json();
-  }
+  return data as T;
 }
 
-export const api = new ApiClient();
+export const api = {
+  // Auth
+  async getAuthMe(payload?: { initData?: string; telegram_id?: string; auth_tg_id?: string; username?: string }) {
+    return request<{ user: User | null; botUsername: string; token?: string; isWebVisitor?: boolean }>('/auth/me', {
+      method: 'POST',
+      body: JSON.stringify(payload || {})
+    });
+  },
+
+  async webLogin(contact: string) {
+    return request<{ user: User; botUsername: string; token: string }>('/auth/web-login', {
+      method: 'POST',
+      body: JSON.stringify({ contact })
+    });
+  },
+
+  async getConfig() {
+    return request<{
+      botUsername: string;
+      appUrl: string;
+      sbp_phone: string;
+      sbp_bank: string;
+      sbp_recipient: string;
+      adminUsernames: string[];
+    }>('/auth/config', {
+      method: 'GET'
+    });
+  },
+
+  // Onboarding
+  async completeOnboarding(data: {
+    userId: number;
+    first_name: string;
+    last_name: string;
+    niche: string;
+    requests: string;
+    offers: string;
+    contact: string;
+  }) {
+    return request<{ success: boolean; user: User }>('/onboarding/complete', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  // Events & Dates
+  async getUpcomingEvents(userId?: number) {
+    const query = userId ? `?userId=${userId}` : '';
+    return request<{ events: PicnicEvent[] }>(`/events/upcoming${query}`, {
+      method: 'GET'
+    });
+  },
+
+  // Bookings & Payments
+  async uploadReceipt(imageBase64: string, filename?: string) {
+    return request<{ success: boolean; receipt_url: string }>('/bookings/upload-receipt', {
+      method: 'POST',
+      body: JSON.stringify({ imageBase64, filename })
+    });
+  },
+
+  async createBooking(data: {
+    eventId: number;
+    userId: number;
+    paymentMethod: 'sbp' | 'bonus_1000';
+    receiptUrl?: string;
+  }) {
+    return request<{ success: boolean; message: string; booking: any }>('/bookings/create', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  // Networking (Все участники)
+  async getResidents(search?: string) {
+    const query = search ? `?search=${encodeURIComponent(search)}` : '';
+    return request<{ residents: User[] }>(`/networking/residents${query}`, {
+      method: 'GET'
+    });
+  },
+
+  // Profile
+  async getProfile(userId: number) {
+    return request<{
+      user: User;
+      referrals: ReferralItem[];
+      transactions: BonusTransaction[];
+      referralLinks: { telegram: string; web: string };
+    }>(`/profile/me?userId=${userId}`, {
+      method: 'GET'
+    });
+  },
+
+  async updateProfile(data: {
+    userId: number;
+    first_name?: string;
+    last_name?: string;
+    niche?: string;
+    requests?: string;
+    offers?: string;
+    contact?: string;
+  }) {
+    return request<{ success: boolean; user: User }>('/profile/update', {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+
+  // Admin Panel
+  async adminGetBookings() {
+    return request<{ bookings: BookingAdminItem[] }>('/admin/bookings', {
+      method: 'GET'
+    });
+  },
+
+  async adminApproveBooking(bookingId: number) {
+    return request<{ success: boolean; message: string }>(`/admin/bookings/${bookingId}/approve`, {
+      method: 'POST'
+    });
+  },
+
+  async adminRejectBooking(bookingId: number) {
+    return request<{ success: boolean; message: string }>(`/admin/bookings/${bookingId}/reject`, {
+      method: 'POST'
+    });
+  },
+
+  async adminGetEvents() {
+    return request<{ events: any[] }>('/admin/events', {
+      method: 'GET'
+    });
+  },
+
+  async adminCreateEvent(data: any) {
+    return request<{ success: boolean; event: any }>('/admin/events', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async adminUpdateEvent(id: number, data: any) {
+    return request<{ success: boolean; event: any }>(`/admin/events/${id}`, {
+      method: 'PUT',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async adminDeleteEvent(id: number) {
+    return request<{ success: boolean }>(`/admin/events/${id}`, {
+      method: 'DELETE'
+    });
+  },
+
+  async adminRunRaffle(eventId: number) {
+    return request<{
+      success: boolean;
+      winner: User;
+      nextEvent: any;
+      message: string;
+    }>(`/admin/events/${eventId}/raffle`, {
+      method: 'POST'
+    });
+  },
+
+  async adminGetUsers() {
+    return request<{ users: User[] }>('/admin/users', {
+      method: 'GET'
+    });
+  },
+
+  async adminAdjustBonus(userId: number, amount: number, reason?: string) {
+    return request<{ success: boolean; user: User }>(`/admin/users/${userId}/adjust-bonus`, {
+      method: 'POST',
+      body: JSON.stringify({ amount, reason })
+    });
+  }
+};

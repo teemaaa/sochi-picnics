@@ -1,11 +1,17 @@
 import { Bot, InlineKeyboard } from 'grammy';
 import { db } from '../db/database.js';
+import path from 'path';
+import fs from 'fs';
 
 let botInstance: Bot | null = null;
-let currentBotUsername: string = process.env.BOT_USERNAME || 'PicnicsSochiBot';
+let currentBotUsername: string = process.env.BOT_USERNAME || 'PicnicSochi_bot';
 
 export function getBotUsername(): string {
   return currentBotUsername;
+}
+
+export function getBotInstance(): Bot | null {
+  return botInstance;
 }
 
 export async function initTelegramBot(): Promise<Bot | null> {
@@ -31,9 +37,9 @@ export async function initTelegramBot(): Promise<Bot | null> {
       const webAppUrl = process.env.WEBAPP_URL || process.env.APP_URL || 'http://localhost:4100';
       const isHttps = webAppUrl.startsWith('https://');
 
-      // Handle /start with deep linking
+      // 1. Handle /start with deep linking (ref_<userId>)
       bot.command('start', async (ctx) => {
-        const match = ctx.match; // parameter after /start (e.g. ref_1 or card_2)
+        const match = ctx.match; // parameter after /start (e.g. ref_1)
         const from = ctx.from;
         if (!from) return;
 
@@ -45,7 +51,6 @@ export async function initTelegramBot(): Promise<Bot | null> {
         let user = db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(tgId) as any;
 
         if (!user) {
-          // Check if username is admin
           const adminUsernames = (process.env.ADMIN_USERNAMES || '')
             .split(',')
             .map(u => u.trim().replace(/^@/, '').toLowerCase());
@@ -53,79 +58,79 @@ export async function initTelegramBot(): Promise<Bot | null> {
 
           const insert = db.prepare(`
             INSERT INTO users (
-              telegram_id, username, full_name, pnc_balance, xp, level, role, onboarding_completed
-            ) VALUES (?, ?, ?, 500, 100, 'Резидент', ?, 0)
-          `).run(tgId, username, fullName, isAdmin ? 'admin' : 'user');
+              telegram_id, username, first_name, last_name, full_name,
+              bonus_balance, pnc_balance, role, onboarding_completed
+            ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, 0)
+          `).run(
+            tgId,
+            username,
+            from.first_name || '',
+            from.last_name || '',
+            fullName,
+            isAdmin ? 'admin' : 'user'
+          );
 
           user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
         }
 
-        // Check Deep Link parameter
+        // Handle Referral deep link (ref_<userId>)
         if (match && match.startsWith('ref_')) {
           const referrerId = parseInt(match.replace('ref_', ''), 10);
           if (referrerId && referrerId !== user.id && !user.referred_by_id) {
             // Link referrer
             db.prepare('UPDATE users SET referred_by_id = ? WHERE id = ?').run(referrerId, user.id);
 
-            // Credit 500 PNC to referrer
-            db.prepare('UPDATE users SET pnc_balance = pnc_balance + 500, xp = xp + 100 WHERE id = ?').run(referrerId);
+            // Award +100 bonuses to referrer
             db.prepare(`
-              INSERT INTO pnc_transactions (user_id, amount, reason, type)
-              VALUES (?, 500, '+500 (Реферал)', 'referral')
+              UPDATE users 
+              SET bonus_balance = bonus_balance + 100,
+                  pnc_balance = pnc_balance + 100
+              WHERE id = ?
             `).run(referrerId);
 
-            // Push to referrer
-            const referrer = db.prepare('SELECT telegram_id, full_name FROM users WHERE id = ?').get(referrerId) as any;
+            // Check if referrer reached 1000 bonuses -> award STATUS-1
+            const referrer = db.prepare('SELECT * FROM users WHERE id = ?').get(referrerId) as any;
+            if (referrer && referrer.bonus_balance >= 1000 && !referrer.status_1) {
+              db.prepare('UPDATE users SET status_1 = 1 WHERE id = ?').run(referrerId);
+            }
+
+            db.prepare(`
+              INSERT INTO bonus_transactions (user_id, amount, reason, type)
+              VALUES (?, 100, 'Бонус за приглашение нового резидента', 'referral')
+            `).run(referrerId);
+
+            // Notify referrer in Telegram
             if (referrer && referrer.telegram_id) {
               try {
-                await bot.api.sendMessage(
-                  referrer.telegram_id,
-                  `🎉 <b>По вашей клубной ссылке зарегистрировался новый резидент:</b> ${fullName}!\n💰 Вам начислено <b>+500 PNC</b> в баланс лояльности.`,
-                  { parse_mode: 'HTML' }
-                );
+                let text = `🎉 <b>По вашей ссылке зарегистрировался новый резидент:</b> ${fullName}!\n` +
+                           `💰 Вам начислено <b>+100 бонусов</b>. Текущий баланс: <b>${referrer.bonus_balance + 100} бонусов</b>.`;
+                if (referrer.bonus_balance + 100 >= 1000) {
+                  text += `\n\n🏅 <b>Поздравляем!</b> Вы набрали 1 000 бонусов и получили <b>СТАТУС-1</b>, а также <b>1 бесплатное посещение пикника</b>!`;
+                }
+                await bot.api.sendMessage(referrer.telegram_id, text, { parse_mode: 'HTML' });
               } catch (err) {
-                console.warn('Could not send referral notification to referrer:', err);
+                console.warn('Could not send referral notification:', err);
               }
             }
           }
         }
 
-        // If opening specific resident card (QR Scan)
-        if (match && match.startsWith('card_')) {
-          const targetUserId = match.replace('card_', '');
-          const cardUrl = `${webAppUrl}?startapp=card_${targetUserId}`;
-          const keyboard = new InlineKeyboard();
-          if (isHttps) {
-            keyboard.webApp('📇 Открыть визитку резидента', cardUrl);
-          } else {
-            keyboard.url('📇 Открыть визитку резидента', cardUrl);
-          }
-
-          return ctx.reply(
-            `🌲 <b>КЛУБ «ПИКНИКИ СОЧИ»</b>\n\nВы сканировали клубную визитку резидента! Нажмите кнопку ниже, чтобы открыть контакт и добавить его в сохраненные:`,
-            {
-              parse_mode: 'HTML',
-              reply_markup: keyboard,
-            }
-          );
-        }
-
-        // Default welcome message
+        // Welcome message with Mini App WebApp Button
         const keyboard = new InlineKeyboard();
         if (isHttps) {
           keyboard.webApp('🔥 Открыть Пикники Сочи', webAppUrl);
         } else {
-          keyboard.url('🔥 Открыть Пикники Сочи', webAppUrl);
+          keyboard.url('🔥 Открыть Пикники Сочи (Веб)', webAppUrl);
         }
-        keyboard.row().url('💬 Клубный чат', 'https://t.me/Olegkabakov');
+        keyboard.row().url('💬 Чат с организатором', 'https://t.me/Olegkabakov');
 
         await ctx.reply(
           `🌲 <b>ДОБРО ПОЖАЛОВАТЬ В КЛУБ «ПИКНИКИ СОЧИ»</b>\n\n` +
           `Камерное сообщество предпринимателей, инвесторов и экспертов.\n` +
-          `Здесь мы собираемся на видовые банные выезды в Красной Поляне, бизнес-завтраки и закрытый оффлайн-нетворкинг.\n\n` +
-          `🔹 <b>Ближайшее событие:</b> Люксовый банный пикник (ЧТ)\n` +
-          `🔹 <b>Ваш статус:</b> ${user.level} (${user.pnc_balance} PNC)\n\n` +
-          `Нажмите кнопку ниже, чтобы войти в приложение:`,
+          `Каждую неделю мы собираемся на видовые банные пикники в Красной Поляне, паримся с горными травами и ведем живой нетворкинг.\n\n` +
+          `🔹 <b>Ближайшие даты:</b> четверги и субботы (выбор из 4 слотов в приложении)\n` +
+          `🔹 <b>Ваш бонусный баланс:</b> ${user.bonus_balance || 0} бонусов\n\n` +
+          `Нажмите кнопку ниже, чтобы войти в клуб:`,
           {
             parse_mode: 'HTML',
             reply_markup: keyboard,
@@ -133,11 +138,128 @@ export async function initTelegramBot(): Promise<Bot | null> {
         );
       });
 
-      // Start polling in background
+      // 2. Handle Admin Inline Buttons for Payment Approvals
+      bot.callbackQuery(/^approve_booking_(\d+)$/, async (ctx) => {
+        const bookingId = parseInt(ctx.match[1], 10);
+        const from = ctx.from;
+        const adminUsernames = (process.env.ADMIN_USERNAMES || '')
+          .split(',')
+          .map(u => u.trim().replace(/^@/, '').toLowerCase());
+        const isAdmin = from.username && adminUsernames.includes(from.username.toLowerCase());
+
+        if (!isAdmin) {
+          return ctx.answerCallbackQuery({ text: 'У вас нет прав администратора', show_alert: true });
+        }
+
+        const booking = db.prepare(`
+          SELECT b.*, u.telegram_id, u.full_name, e.title as event_title, e.date as event_date
+          FROM bookings b
+          JOIN users u ON b.user_id = u.id
+          JOIN events e ON b.event_id = e.id
+          WHERE b.id = ?
+        `).get(bookingId) as any;
+
+        if (!booking) {
+          return ctx.answerCallbackQuery({ text: 'Заявка не найдена', show_alert: true });
+        }
+
+        if (booking.status === 'confirmed') {
+          return ctx.answerCallbackQuery({ text: 'Оплата уже подтверждена ранее', show_alert: true });
+        }
+
+        // Approve booking
+        db.prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?").run(bookingId);
+
+        // Update user's attended count & streak
+        db.prepare(`
+          UPDATE users 
+          SET total_attended_baths = total_attended_baths + 1,
+              attendance_streak = attendance_streak + 1
+          WHERE id = ?
+        `).run(booking.user_id);
+
+        const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(booking.user_id) as any;
+        if (updatedUser.attendance_streak >= 3 && !updatedUser.status_2) {
+          db.prepare('UPDATE users SET status_2 = 1 WHERE id = ?').run(booking.user_id);
+        }
+        if (updatedUser.total_attended_baths >= 10 && !updatedUser.status_3) {
+          db.prepare('UPDATE users SET status_3 = 1 WHERE id = ?').run(booking.user_id);
+        }
+
+        // Notify user in Telegram
+        if (booking.telegram_id) {
+          try {
+            await bot.api.sendMessage(
+              booking.telegram_id,
+              `🎉 <b>Оплата подтверждена!</b>\n\n` +
+              `Вы внесены в официальный список участников события:\n` +
+              `🔥 <b>${booking.event_title}</b>\n` +
+              `📅 <b>Дата:</b> ${booking.event_date}\n\n` +
+              `Теперь другие участники видят вас в списке даты. До встречи на банном пикнике!`,
+              { parse_mode: 'HTML' }
+            );
+          } catch (e) {
+            console.warn('Could not notify user of approval:', e);
+          }
+        }
+
+        await ctx.answerCallbackQuery({ text: 'Оплата успешно подтверждена!' });
+        try {
+          await ctx.editMessageCaption({
+            caption: (ctx.msg?.caption || '') + `\n\n✅ <b>ОПЛАТА ПОДТВЕРЖДЕНА</b> администратором @${from.username}`,
+            parse_mode: 'HTML',
+          });
+        } catch {}
+      });
+
+      bot.callbackQuery(/^reject_booking_(\d+)$/, async (ctx) => {
+        const bookingId = parseInt(ctx.match[1], 10);
+        const from = ctx.from;
+        const adminUsernames = (process.env.ADMIN_USERNAMES || '')
+          .split(',')
+          .map(u => u.trim().replace(/^@/, '').toLowerCase());
+        const isAdmin = from.username && adminUsernames.includes(from.username.toLowerCase());
+
+        if (!isAdmin) {
+          return ctx.answerCallbackQuery({ text: 'У вас нет прав администратора', show_alert: true });
+        }
+
+        const booking = db.prepare(`
+          SELECT b.*, u.telegram_id, e.title as event_title, e.date as event_date
+          FROM bookings b
+          JOIN users u ON b.user_id = u.id
+          JOIN events e ON b.event_id = e.id
+          WHERE b.id = ?
+        `).get(bookingId) as any;
+
+        if (booking) {
+          db.prepare("UPDATE bookings SET status = 'rejected' WHERE id = ?").run(bookingId);
+          if (booking.telegram_id) {
+            try {
+              await bot.api.sendMessage(
+                booking.telegram_id,
+                `❌ <b>Ваша квитанция на ${booking.event_title} (${booking.event_date}) отклонена.</b>\n` +
+                `Пожалуйста, свяжитесь с организатором @Olegkabakov для уточнения деталей.`,
+                { parse_mode: 'HTML' }
+              );
+            } catch {}
+          }
+        }
+
+        await ctx.answerCallbackQuery({ text: 'Заявка отклонена' });
+        try {
+          await ctx.editMessageCaption({
+            caption: (ctx.msg?.caption || '') + `\n\n❌ <b>ОТКЛОНЕНО</b> администратором @${from.username}`,
+            parse_mode: 'HTML',
+          });
+        } catch {}
+      });
+
+      // Start polling
       bot.start({
         onStart: () => console.log('✅ Telegram Bot polling started successfully'),
       }).catch(err => {
-        console.error('Telegram bot error:', err);
+        console.error('Telegram bot polling error:', err);
       });
 
       return bot;
@@ -152,152 +274,88 @@ export async function initTelegramBot(): Promise<Bot | null> {
 }
 
 /**
- * Send meeting match request push notification
+ * Send Receipt to Admins with Inline Confirmation Buttons
  */
-export async function sendMatchNotification(
-  receiverTgId: string,
-  requesterName: string,
-  requesterNiche: string,
-  requesterRequests: string,
-  requesterUsername: string | null
-) {
-  if (!botInstance) return;
-  try {
-    const keyboard = new InlineKeyboard();
-    if (requesterUsername) {
-      keyboard.url('💬 Написать в TG', `https://t.me/${requesterUsername}`);
-    }
-    const webAppUrl = process.env.WEBAPP_URL || process.env.APP_URL || 'http://localhost:4100';
-    keyboard.webApp('🤝 Посмотреть в приложении', webAppUrl);
-
-    await botInstance.api.sendMessage(
-      receiverTgId,
-      `🤝 <b>Новый запрос на знакомство в клубе!</b>\n\n` +
-      `Резидент <b>${requesterName}</b> (${requesterNiche}) хочет познакомиться с вами.\n` +
-      `<b>Запросы резидента:</b> <i>${requesterRequests || 'Обмен опытом'}</i>\n\n` +
-      `Ответьте взаимностью для проведения продуктивного оффлайн-нетворкинга!`,
-      {
-        parse_mode: 'HTML',
-        reply_markup: keyboard,
-      }
-    );
-  } catch (err) {
-    console.warn(`Failed to send match push to ${receiverTgId}:`, err);
-  }
-}
-
-/**
- * Send carpool passenger notification to driver
- */
-export async function sendRideNotification(
-  driverTgId: string,
-  eventTitle: string,
-  passengerName: string,
-  passengerUsername: string | null,
-  seatsLeft: number
-) {
-  if (!botInstance) return;
-  try {
-    const keyboard = new InlineKeyboard();
-    if (passengerUsername) {
-      keyboard.url('💬 Написать попутчику', `https://t.me/${passengerUsername}`);
-    }
-
-    await botInstance.api.sendMessage(
-      driverTgId,
-      `🚗 <b>Новый попутчик в вашем экипаже!</b>\n\n` +
-      `К вам в авто на событие «<b>${eventTitle}</b>» записался <b>${passengerName}</b>` +
-      (passengerUsername ? ` (@${passengerUsername})` : '') + `.\n` +
-      `Свободных мест в машине осталось: <b>${seatsLeft}</b>.`,
-      {
-        parse_mode: 'HTML',
-        reply_markup: keyboard,
-      }
-    );
-  } catch (err) {
-    console.warn(`Failed to send ride notification to ${driverTgId}:`, err);
-  }
-}
-
-/**
- * Send booking / ticket confirmation
- */
-export async function sendTicketNotification(
-  userTgId: string,
-  eventTitle: string,
-  dateTime: string,
-  location: string,
-  ticketType: string
-) {
-  if (!botInstance) return;
-  try {
-    const webAppUrl = process.env.WEBAPP_URL || process.env.APP_URL || 'http://localhost:4100';
-    const keyboard = new InlineKeyboard().webApp('🚗 Открыть трансфер и участников', webAppUrl);
-
-    await botInstance.api.sendMessage(
-      userTgId,
-      `🎟 <b>Ваша проходка успешно подтверждена!</b>\n\n` +
-      `Событие: <b>${eventTitle}</b>\n` +
-      `📅 Дата: <b>${dateTime}</b>\n` +
-      `📍 Локация: <b>${location}</b>\n` +
-      `Тариф: <b>${ticketType.toUpperCase()}</b>\n\n` +
-      `Вам открыт доступ к списку участников и модулю совместных поездок на авто («Кто на тачке»). До встречи в парилке! 🪵`,
-      {
-        parse_mode: 'HTML',
-        reply_markup: keyboard,
-      }
-    );
-  } catch (err) {
-    console.warn(`Failed to send ticket notification to ${userTgId}:`, err);
-  }
-}
-
-/**
- * Send notification when merchandise order is placed
- */
-export async function sendMerchOrderNotification(
-  itemTitle: string,
-  pricePnc: number,
-  buyerName: string,
-  buyerUsername: string | null
+export async function sendReceiptToAdmins(
+  bookingId: number,
+  residentName: string,
+  residentContact: string,
+  eventDate: string,
+  priceRub: number,
+  receiptUrl: string
 ) {
   if (!botInstance) return;
 
-  // Find admin telegram IDs from DB
-  const admins = db.prepare("SELECT telegram_id FROM users WHERE role = 'admin'").all() as any[];
+  const adminUsers = db.prepare(`
+    SELECT telegram_id, username FROM users WHERE role = 'admin' AND telegram_id IS NOT NULL
+  `).all() as any[];
 
-  for (const admin of admins) {
-    if (!admin.telegram_id) continue;
+  const caption =
+    `🔔 <b>НОВАЯ ОПЛАТА ПО СБП НА ПРОВЕРКУ!</b>\n\n` +
+    `👤 <b>Участник:</b> ${residentName} (${residentContact})\n` +
+    `📅 <b>Дата пикника:</b> ${eventDate}\n` +
+    `💰 <b>Сумма:</b> ${priceRub.toLocaleString('ru-RU')} ₽\n` +
+    `🆔 <b>Заявка:</b> #${bookingId}\n\n` +
+    `Проверьте квитанцию и подтвердите участие:`;
+
+  const keyboard = new InlineKeyboard()
+    .text('✅ Подтвердить оплату', `approve_booking_${bookingId}`)
+    .text('❌ Отклонить', `reject_booking_${bookingId}`);
+
+  for (const admin of adminUsers) {
     try {
-      await botInstance.api.sendMessage(
-        admin.telegram_id,
-        `🛍 <b>Новый заказ в Магазине PNC!</b>\n\n` +
-        `Товар: <b>${itemTitle}</b> (-${pricePnc} PNC)\n` +
-        `Резидент: <b>${buyerName}</b>` + (buyerUsername ? ` (@${buyerUsername})` : '') + `\n\n` +
-        `Свяжитесь с участником для выдачи клубного мерча.`,
-        { parse_mode: 'HTML' }
-      );
+      if (receiptUrl.startsWith('http://') || receiptUrl.startsWith('https://')) {
+        await botInstance.api.sendPhoto(admin.telegram_id, receiptUrl, {
+          caption,
+          parse_mode: 'HTML',
+          reply_markup: keyboard,
+        });
+      } else {
+        // Local file
+        const fullPath = path.resolve(process.cwd(), receiptUrl.replace(/^\//, ''));
+        if (fs.existsSync(fullPath)) {
+          // Send via buffer
+          const fileBuffer = fs.readFileSync(fullPath);
+          await botInstance.api.sendPhoto(admin.telegram_id, fileBuffer as any, {
+            caption,
+            parse_mode: 'HTML',
+            reply_markup: keyboard,
+          });
+        } else {
+          await botInstance.api.sendMessage(admin.telegram_id, caption, {
+            parse_mode: 'HTML',
+            reply_markup: keyboard,
+          });
+        }
+      }
     } catch (e) {
-      // ignore
+      console.warn(`Could not send receipt notification to admin ${admin.username}:`, e);
     }
   }
 }
 
 /**
- * Send broadcast message to residents
+ * Send Raffle Winner Push Notification
  */
-export async function broadcastMessage(tgIds: string[], text: string): Promise<number> {
-  if (!botInstance) return 0;
-  let sent = 0;
-  for (const tgId of tgIds) {
-    try {
-      await botInstance.api.sendMessage(tgId, `📢 <b>СООБЩЕНИЕ ОТ АДМИНИСТРАЦИИ КЛУБА:</b>\n\n${text}`, {
-        parse_mode: 'HTML',
-      });
-      sent++;
-    } catch (e) {
-      // ignore
-    }
+export async function sendRaffleWinnerNotification(
+  winnerTgId: string,
+  currentEventDate: string,
+  nextEventDate: string
+) {
+  if (!botInstance || !winnerTgId) return;
+
+  try {
+    await botInstance.api.sendMessage(
+      winnerTgId,
+      `🎉 <b>ПОЗДРАВЛЯЕМ! ВЫ ПОБЕДИЛИ В РОЗЫГРЫШЕ!</b> 🏆\n\n` +
+      `На сегодняшнем Банном Пикнике (${currentEventDate}) рандомайзер клуба выбрал именно вас!\n\n` +
+      `🎁 <b>Вам открыта БЕСПЛАТНАЯ ПРОХОДКА на следующий пикник:</b>\n` +
+      `📅 <b>Дата:</b> ${nextEventDate}\n` +
+      `✨ Вы уже автоматически добавлены в список подтвержденных участников следующего события!\n\n` +
+      `Ждем вас с отличным настроением и легким паром! 🔥`,
+      { parse_mode: 'HTML' }
+    );
+  } catch (err) {
+    console.warn('Could not send raffle winner push:', err);
   }
-  return sent;
 }

@@ -1,489 +1,328 @@
 import { db, initDatabase } from './database.js';
 
 export function seedData() {
+  console.log('🌱 Seeding Sochi Picnics (Clean Production Data)...');
   initDatabase();
 
-  console.log('🌱 Seeding Sochi Picnics database...');
-
-  // Clear existing demo tables (safe for MVP DB)
+  // Drop old tables and recreate
   db.exec(`
-    DELETE FROM saved_contacts;
-    DELETE FROM networking_matches;
-    DELETE FROM pnc_transactions;
-    DELETE FROM event_ride_passengers;
-    DELETE FROM event_rides;
-    DELETE FROM bookings;
-    DELETE FROM events;
-    DELETE FROM shop_orders;
-    DELETE FROM shop_items;
-    DELETE FROM users;
+    DROP TABLE IF EXISTS event_ride_passengers;
+    DROP TABLE IF EXISTS event_rides;
+    DROP TABLE IF EXISTS shop_orders;
+    DROP TABLE IF EXISTS shop_items;
+    DROP TABLE IF EXISTS networking_matches;
+    DROP TABLE IF EXISTS saved_contacts;
+    DROP TABLE IF EXISTS pnc_transactions;
+    DROP TABLE IF EXISTS bookings;
+    DROP TABLE IF EXISTS bonus_transactions;
+    DROP TABLE IF EXISTS events;
+    DROP TABLE IF EXISTS users;
   `);
 
-  // Insert Users
+  initDatabase();
+
   const insertUser = db.prepare(`
     INSERT INTO users (
-      telegram_id, username, full_name, avatar_url, city, niche,
-      requests, offers, political_views, food_preferences, bath_preferences,
-      has_car, car_district, car_capacity, pnc_balance, xp, level,
-      is_vip, attendance_streak, onboarding_completed, role
+      telegram_id, username, first_name, last_name, full_name, avatar_url,
+      niche, requests, offers, contact, bonus_balance, pnc_balance,
+      status_1, status_2, status_3, attendance_streak, total_attended_baths,
+      onboarding_completed, role, referred_by_id
     ) VALUES (
-      @telegram_id, @username, @full_name, @avatar_url, @city, @niche,
-      @requests, @offers, @political_views, @food_preferences, @bath_preferences,
-      @has_car, @car_district, @car_capacity, @pnc_balance, @xp, @level,
-      @is_vip, @attendance_streak, @onboarding_completed, @role
+      @telegram_id, @username, @first_name, @last_name, @full_name, @avatar_url,
+      @niche, @requests, @offers, @contact, @bonus_balance, @pnc_balance,
+      @status_1, @status_2, @status_3, @attendance_streak, @total_attended_baths,
+      @onboarding_completed, @role, @referred_by_id
     )
   `);
 
-  // 1. Main Admin / Demo User (Алексей П.)
-  const user1 = insertUser.run({
-    telegram_id: '100001',
-    username: 'alexey_it',
-    full_name: 'Алексей П.',
-    avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
-    city: 'Сочи',
-    niche: 'IT-стартапы',
-    requests: 'Ищу инвестиции, обмен опытом, сильных партнеров',
-    offers: 'Технический аудит, MVP за 2 недели, масштабирование',
-    political_views: 'Созидание, предпринимательская свобода',
-    food_preferences: JSON.stringify(['Ем всё', 'Шашлык из баранины', 'Травяной горный чай']),
-    bath_preferences: 'Люблю жесткий пар с пихтовыми вениками',
-    has_car: 1,
-    car_district: 'Центр Сочи',
-    car_capacity: 3,
-    pnc_balance: 1200,
-    xp: 320,
-    level: 'Амбассадор',
-    is_vip: 1,
-    attendance_streak: 3,
-    onboarding_completed: 1,
-    role: 'admin',
-  });
-
-  const userId1 = user1.lastInsertRowid;
-
-  // 2. Елена В. (Маркетинг ПР)
-  const user2 = insertUser.run({
-    telegram_id: '100002',
-    username: 'elena_pr',
-    full_name: 'Елена В.',
-    avatar_url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80',
-    city: 'Сочи',
-    niche: 'Маркетинг ПР',
-    requests: 'Ищу сильных партнеров в IT и e-commerce',
-    offers: 'PR-стратегии, медиа-охваты, работа с блогерами и СМИ',
-    political_views: 'Экологичность, гармония, открытость новому',
-    food_preferences: JSON.stringify(['Не ем свинину', 'Форель на углях', 'Свежие овощи']),
-    bath_preferences: 'Мягкое парение и подогреваемый чан с травами',
-    has_car: 0,
-    car_district: 'Центр Сочи',
-    car_capacity: 0,
-    pnc_balance: 850,
-    xp: 410,
-    level: 'Амбассадор',
-    is_vip: 1,
-    attendance_streak: 4,
-    onboarding_completed: 1,
-    role: 'user',
-  });
-  const userId2 = user2.lastInsertRowid;
-
-  // 3. Платон К. (IT & Финтех)
-  const user3 = insertUser.run({
-    telegram_id: '100003',
-    username: 'platon_fintech',
-    full_name: 'Платон К.',
-    avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-    city: 'Адлер',
-    niche: 'IT & Финтех',
-    requests: 'Интересны pre-seed раунды и web3 инфраструктура',
-    offers: 'Финтех архитектура, платежные шлюзы, блокчейн',
-    political_views: 'Технооптимизм, децентрализация',
-    food_preferences: JSON.stringify(['Халяль', 'Овощи на гриле']),
-    bath_preferences: 'Только чан и душевное общение',
-    has_car: 1,
-    car_district: 'Адлер',
-    car_capacity: 2,
-    pnc_balance: 600,
-    xp: 190,
-    level: 'Резидент',
-    is_vip: 0,
-    attendance_streak: 2,
-    onboarding_completed: 1,
-    role: 'user',
-  });
-  const userId3 = user3.lastInsertRowid;
-
-  // 4. Михаил С. (Недвижимость)
-  const user4 = insertUser.run({
-    telegram_id: '100004',
-    username: 'mikhail_realty',
-    full_name: 'Михаил С.',
-    avatar_url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=400&q=80',
-    city: 'Красная Поляна',
-    niche: 'Недвижимость',
-    requests: 'Инвесторы в премиальные виллы и шале Красной Поляны',
-    offers: 'Эксклюзивные закрытые лоты, девелоперские разрешения',
-    political_views: 'Традиционные ценности, надежность',
-    food_preferences: JSON.stringify(['Ем всё', 'Стейки рибай']),
-    bath_preferences: 'Жесткое парение с контрастным ледяным купелем',
-    has_car: 1,
-    car_district: 'Красная Поляна',
-    car_capacity: 3,
-    pnc_balance: 1400,
-    xp: 480,
-    level: 'Амбассадор',
-    is_vip: 1,
-    attendance_streak: 5,
-    onboarding_completed: 1,
-    role: 'user',
-  });
-
-  // 5. Дарья М. (E-Commerce)
-  const user5 = insertUser.run({
-    telegram_id: '100005',
-    username: 'daria_ecom',
-    full_name: 'Дарья М.',
-    avatar_url: 'https://images.unsplash.com/photo-1494790108377-be9c29b29330?auto=format&fit=crop&w=400&q=80',
-    city: 'Сириус',
-    niche: 'E-commerce & Селлеры',
-    requests: 'Упаковка франшиз, привлечение инвестиций в склад',
-    offers: 'Опыт оборота 100M+ на маркетплейсах, прямые фабрики Китая',
-    political_views: 'Лидерство, развитие женского предпринимательства',
-    food_preferences: JSON.stringify(['Вегетарианка', 'Без лактозы']),
-    bath_preferences: 'Ароматерапия, цитрусовые припарки',
-    has_car: 0,
-    car_district: 'Сириус',
-    car_capacity: 0,
-    pnc_balance: 700,
-    xp: 220,
-    level: 'Резидент',
-    is_vip: 0,
-    attendance_streak: 1,
-    onboarding_completed: 1,
-    role: 'user',
-  });
-
-  // Insert Events
-  const insertEvent = db.prepare(`
-    INSERT INTO events (
-      title, category, category_name, date_time, location, description,
-      speaker, image_url, badge, features,
-      std_price_rub, std_price_pnc, std_seats_total, std_seats_taken,
-      vip_price_rub, vip_price_pnc, vip_seats_total, vip_seats_taken,
-      is_active
-    ) VALUES (
-      @title, @category, @category_name, @date_time, @location, @description,
-      @speaker, @image_url, @badge, @features,
-      @std_price_rub, @std_price_pnc, @std_seats_total, @std_seats_taken,
-      @vip_price_rub, @vip_price_pnc, @vip_seats_total, @vip_seats_taken,
-      @is_active
-    )
-  `);
-
-  // Event 1: Люксовый банный пикник (ЧТ) — EXACT MATCH TO SCREENSHOTS!
-  const event1 = insertEvent.run({
-    title: 'Люксовый банный пикник (ЧТ)',
-    category: 'bath',
-    category_name: 'Банные пикники',
-    date_time: '23 МАР | 18:00',
-    location: 'Сочи, Красная Поляна',
-    description: 'Камерный клубный выезд в видовую горную баню. 5 часов глубокого парения с пармейстерами, теплый чан с видом на хребет Аибга, закрытый нетворкинг и ужин от бренд-шефа.',
-    speaker: 'Алексей П.',
-    image_url: 'https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=1000&q=80',
-    badge: 'ОСТАЛОСЬ: 3 ИЗ 12 МЕСТ',
-    features: JSON.stringify([
-      '5 часов парения с пармейстером',
-      'Вечерний авторский ужин',
-      'ПРОГРАММА ВЫЕЗДА И ЛОГИСТИКА',
-      'Спикер: АЛЕКСЕЙ П.'
-    ]),
-    std_price_rub: 7500,
-    std_price_pnc: 7500,
-    std_seats_total: 8,
-    std_seats_taken: 6, // 2 standard left
-    vip_price_rub: 15000,
-    vip_price_pnc: 15000,
-    vip_seats_total: 4,
-    vip_seats_taken: 3, // 1 vip left (Total left: 3 out of 12!)
-    is_active: 1
-  });
-  const eventId1 = event1.lastInsertRowid;
-
-  // Event 2: Бизнес-завтрак: Инвестиции и AI
-  insertEvent.run({
-    title: 'Бизнес-завтрак: Инвестиции и AI',
-    category: 'breakfast',
-    category_name: 'Бизнес-завтраки',
-    date_time: '27 МАР | 10:00',
-    location: 'Сочи, Морпорт (Ресторан D.O.M)',
-    description: 'Разбор трендов применения нейросетей в бизнесе, привлечение частных синдикатов и инвестиций в 2026 году.',
-    speaker: 'Платон К.',
-    image_url: 'https://images.unsplash.com/photo-1517248135467-4c7edcad34c4?auto=format&fit=crop&w=1000&q=80',
-    badge: 'СВОБОДНО 5 МЕСТ',
-    features: JSON.stringify([
-      'Завтрак a la carte',
-      'Разбор кейсов резидентов',
-      'Питч-сессия стартапов',
-      'Спикер: Платон К.'
-    ]),
-    std_price_rub: 3500,
-    std_price_pnc: 3500,
-    std_seats_total: 15,
-    std_seats_taken: 10,
-    vip_price_rub: 7000,
-    vip_price_pnc: 7000,
-    vip_seats_total: 5,
-    vip_seats_taken: 3,
-    is_active: 1
-  });
-
-  // Event 3: Горный выезд на закат
-  insertEvent.run({
-    title: 'Горный выезд на закат (Хребет Аибга)',
-    category: 'mountain',
-    category_name: 'Горные выезды',
-    date_time: '30 МАР | 15:00',
-    location: 'Роза Хутор, 2320м',
-    description: 'Подъем на пик, чайная церемония в облаках, панорамная фотосессия и стратегическая сессия в неформальной обстановке.',
-    speaker: 'Елена В.',
-    image_url: 'https://images.unsplash.com/photo-1464822759023-fed622ff2c3b?auto=format&fit=crop&w=1000&q=80',
-    badge: 'СВОБОДНО 4 МЕСТА',
-    features: JSON.stringify([
-      'Трансфер на джипах',
-      'Чайная церемония',
-      'Фото/видео контент для резидентов'
-    ]),
-    std_price_rub: 6000,
-    std_price_pnc: 6000,
-    std_seats_total: 10,
-    std_seats_taken: 6,
-    vip_price_rub: 12000,
-    vip_price_pnc: 12000,
-    vip_seats_total: 4,
-    vip_seats_taken: 2,
-    is_active: 1
-  });
-
-  // Event 4: VIP Закрытый ужин резидентов
-  insertEvent.run({
-    title: 'VIP Закрытый ужин клуба',
-    category: 'vip',
-    category_name: 'VIP-встречи',
-    date_time: '05 АПР | 19:30',
-    location: 'Красная Поляна, Шале Brunello',
-    description: 'Только для резидентов статуса VIP и Амбассадор. 12 персон, обсуждение крупных совместных проектов и партнерств.',
-    speaker: 'Михаил С.',
-    image_url: 'https://images.unsplash.com/photo-1510812431401-41d2bd2722f3?auto=format&fit=crop&w=1000&q=80',
-    badge: 'ТОЛЬКО VIP',
-    features: JSON.stringify([
-      'Дегустационный сет от шефа',
-      'Сигарная и винная комната',
-      'Закрытый протокол конфиденциальности'
-    ]),
-    std_price_rub: 20000,
-    std_price_pnc: 20000,
-    std_seats_total: 6,
-    std_seats_taken: 4,
-    vip_price_rub: 35000,
-    vip_price_pnc: 35000,
-    vip_seats_total: 6,
-    vip_seats_taken: 5,
-    is_active: 1
-  });
-
-  // Bookings for Event 1 (demonstrating paid status for residents)
-  const insertBooking = db.prepare(`
-    INSERT INTO bookings (
-      event_id, user_id, ticket_type, quantity, amount_paid_rub, pnc_used,
-      payment_status, payment_method, attended
-    ) VALUES (
-      @event_id, @user_id, @ticket_type, @quantity, @amount_paid_rub, @pnc_used,
-      @payment_status, @payment_method, @attended
-    )
-  `);
-
-  insertBooking.run({
-    event_id: eventId1,
-    user_id: userId1,
-    ticket_type: 'vip',
-    quantity: 1,
-    amount_paid_rub: 15000,
-    pnc_used: 0,
-    payment_status: 'paid',
-    payment_method: 'card',
-    attended: 1
-  });
-
-  insertBooking.run({
-    event_id: eventId1,
-    user_id: userId2,
-    ticket_type: 'standard',
-    quantity: 1,
-    amount_paid_rub: 7500,
-    pnc_used: 500,
-    payment_status: 'paid',
-    payment_method: 'card',
-    attended: 0
-  });
-
-  insertBooking.run({
-    event_id: eventId1,
-    user_id: userId3,
-    ticket_type: 'standard',
-    quantity: 1,
-    amount_paid_rub: 7500,
-    pnc_used: 0,
-    payment_status: 'paid',
-    payment_method: 'card',
-    attended: 0
-  });
-
-  // Event Rides (Carpooling for Event 1)
-  const insertRide = db.prepare(`
-    INSERT INTO event_rides (
-      event_id, driver_user_id, departure_place, departure_time,
-      seats_total, seats_available, comment
-    ) VALUES (
-      @event_id, @driver_user_id, @departure_place, @departure_time,
-      @seats_total, @seats_available, @comment
-    )
-  `);
-
-  const ride1 = insertRide.run({
-    event_id: eventId1,
-    driver_user_id: userId1,
-    departure_place: 'Центр Сочи (Морпорт)',
-    departure_time: '17:00',
-    seats_total: 3,
-    seats_available: 2,
-    comment: 'Еду на просторном авто, могу забрать от Ривьеры или Плазы. Возьму двоих!'
-  });
-
-  const ride2 = insertRide.run({
-    event_id: eventId1,
-    driver_user_id: userId3,
-    departure_place: 'Адлер (Ж/Д вокзал / Сириус)',
-    departure_time: '17:20',
-    seats_total: 2,
-    seats_available: 2,
-    comment: 'Стартую из Адлера, комфортный салон, хорошая музыка 🎶'
-  });
-
-  // Add passenger Elena to ride 1
-  db.prepare(`
-    INSERT INTO event_ride_passengers (ride_id, passenger_user_id)
-    VALUES (?, ?)
-  `).run(ride1.lastInsertRowid, userId2);
-
-  // PNC Transactions (Matching Screenshot 4)
-  const insertPncTx = db.prepare(`
-    INSERT INTO pnc_transactions (user_id, amount, reason, type)
-    VALUES (?, ?, ?, ?)
-  `);
-
-  insertPncTx.run(userId1, 500, '+500 (Реферал)', 'referral');
-  insertPncTx.run(userId1, 200, '+200 (Отзыв / Анкета)', 'review');
-  insertPncTx.run(userId1, -100, '-100 (Мерч)', 'merch');
-  insertPncTx.run(userId1, 600, '+600 (Стрик 3 посещения)', 'streak_bonus');
-
-  // Networking matches
-  db.prepare(`
-    INSERT INTO networking_matches (requester_id, receiver_id, status)
-    VALUES (?, ?, 'accepted')
-  `).run(userId1, userId2);
-
-  // 6. Admin User Oleg (@Olegkabakov)
-  insertUser.run({
-    telegram_id: '700001',
+  // 1. Admins
+  const oleg = insertUser.run({
+    telegram_id: '99999901',
     username: 'Olegkabakov',
+    first_name: 'Олег',
+    last_name: 'Кабаков',
     full_name: 'Олег Кабаков',
     avatar_url: 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=400&q=80',
-    city: 'Сочи',
-    niche: 'Основатель / Управление клубом',
-    requests: 'Масштабирование сообщества, партнерства с премиальными локациями',
-    offers: 'Организация банных пикников, инвестиции, клубный нетворкинг',
-    political_views: 'Лидерство, созидание, развитие',
-    food_preferences: JSON.stringify(['Ем всё', 'Шашлык из баранины']),
-    bath_preferences: 'Люблю жесткий пар с пихтовыми вениками',
-    has_car: 1,
-    car_district: 'Красная Поляна',
-    car_capacity: 4,
-    pnc_balance: 5000,
-    xp: 850,
-    level: 'Бог Дисциплины',
-    is_vip: 1,
-    attendance_streak: 8,
+    niche: 'Основатель клуба / Предприниматель',
+    requests: 'Объединяю сильных людей в Сочи, ищу партнеров по банному комплексу',
+    offers: 'Организация премиального отдыха, закрытый нетворкинг, инвестиции',
+    contact: '@Olegkabakov',
+    bonus_balance: 1500,
+    pnc_balance: 1500,
+    status_1: 1,
+    status_2: 1,
+    status_3: 1,
+    attendance_streak: 12,
+    total_attended_baths: 15,
     onboarding_completed: 1,
     role: 'admin',
+    referred_by_id: null
   });
 
-  // 7. Admin User Backwood (@Backwood_Blunts)
-  insertUser.run({
-    telegram_id: '700002',
+  const backwood = insertUser.run({
+    telegram_id: '99999902',
     username: 'Backwood_Blunts',
-    full_name: 'Admin Backwood',
+    first_name: 'Александр',
+    last_name: 'Б.',
+    full_name: 'Александр Б.',
     avatar_url: 'https://images.unsplash.com/photo-1500648767791-00dcc994a43e?auto=format&fit=crop&w=400&q=80',
-    city: 'Красная Поляна',
-    niche: 'Организатор / Координатор',
-    requests: 'Качественные резиденты, синергия проектов',
-    offers: 'Логистика, банные ритуалы, закрытые локации',
-    political_views: 'Свобода, баланс и здоровье',
-    food_preferences: JSON.stringify(['Халяль', 'Мясо на углях']),
-    bath_preferences: 'Контрастный пар и чан',
-    has_car: 1,
-    car_district: 'Центр Сочи',
-    car_capacity: 3,
-    pnc_balance: 5000,
-    xp: 900,
-    level: 'Бог Дисциплины',
-    is_vip: 1,
-    attendance_streak: 10,
+    niche: 'Управляющий партнер / Инвестор',
+    requests: 'Инвестиции в коммерческую недвижимость Сочи и Красной Поляны',
+    offers: 'Венчурные сделки, масштабирование бизнеса, партнерства',
+    contact: '@Backwood_Blunts',
+    bonus_balance: 1200,
+    pnc_balance: 1200,
+    status_1: 1,
+    status_2: 1,
+    status_3: 1,
+    attendance_streak: 8,
+    total_attended_baths: 11,
     onboarding_completed: 1,
     role: 'admin',
+    referred_by_id: oleg.lastInsertRowid
   });
 
-  // Insert Shop Items
-  const insertShopItem = db.prepare(`
-    INSERT INTO shop_items (title, price_pnc, icon, category, description, is_available)
-    VALUES (?, ?, ?, ?, ?, 1)
+  // 2. Realistic Club Residents
+  const residents = [
+    {
+      telegram_id: '100001',
+      username: 'mikhail_dev',
+      first_name: 'Михаил',
+      last_name: 'Воронов',
+      full_name: 'Михаил Воронов',
+      avatar_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80',
+      niche: 'Девелопмент и курортная недвижимость',
+      requests: 'Ищу соинвесторов в глэмпинг-проект в горах Красной Поляны',
+      offers: 'Экспертиза земли в Сочи, согласование разрешений, доходные апартаменты',
+      contact: '@mikhail_dev',
+      bonus_balance: 1100,
+      pnc_balance: 1100,
+      status_1: 1,
+      status_2: 1,
+      status_3: 0,
+      attendance_streak: 4,
+      total_attended_baths: 7,
+      onboarding_completed: 1,
+      role: 'user',
+      referred_by_id: oleg.lastInsertRowid
+    },
+    {
+      telegram_id: '100002',
+      username: 'ekaterina_brand',
+      first_name: 'Екатерина',
+      last_name: 'Лебедева',
+      full_name: 'Екатерина Лебедева',
+      avatar_url: 'https://images.unsplash.com/photo-1517841905240-472988babdf9?auto=format&fit=crop&w=400&q=80',
+      niche: 'Маркетинг и продюсирование экспертов',
+      requests: 'Ищу фаундеров с оборотом от 5 млн для построения медийности',
+      offers: 'Упаковка личного бренда, выходы в топ СМИ, запуск подкастов и YouTube',
+      contact: '@ekaterina_brand',
+      bonus_balance: 600,
+      pnc_balance: 600,
+      status_1: 0,
+      status_2: 1,
+      status_3: 0,
+      attendance_streak: 3,
+      total_attended_baths: 5,
+      onboarding_completed: 1,
+      role: 'user',
+      referred_by_id: oleg.lastInsertRowid
+    },
+    {
+      telegram_id: '100003',
+      username: 'artem_fintech',
+      first_name: 'Артем',
+      last_name: 'Соколов',
+      full_name: 'Артем Соколов',
+      avatar_url: 'https://images.unsplash.com/photo-1522075469751-3a6694fb2f61?auto=format&fit=crop&w=400&q=80',
+      niche: 'FinTech / Международные расчеты',
+      requests: 'Контакты экспортеров и импортеров, юридические консультации ВЭД',
+      offers: 'Бесшовные трансграничные платежи, хеджирование валютных рисков',
+      contact: '@artem_fintech',
+      bonus_balance: 1200,
+      pnc_balance: 1200,
+      status_1: 1,
+      status_2: 0,
+      status_3: 1,
+      attendance_streak: 2,
+      total_attended_baths: 10,
+      onboarding_completed: 1,
+      role: 'user',
+      referred_by_id: backwood.lastInsertRowid
+    },
+    {
+      telegram_id: '100004',
+      username: 'anna_mindset',
+      first_name: 'Анна',
+      last_name: 'Романова',
+      full_name: 'Анна Романова',
+      avatar_url: 'https://images.unsplash.com/photo-1544005313-94ddf0286df2?auto=format&fit=crop&w=400&q=80',
+      niche: 'Executive-коучинг и психология лидеров',
+      requests: 'Интересен опыт собственников по преодолению кризиса масштабирования',
+      offers: 'Работа с выгоранием фаундеров, фасилитация стратегических сессий',
+      contact: '@anna_mindset',
+      bonus_balance: 400,
+      pnc_balance: 400,
+      status_1: 0,
+      status_2: 1,
+      status_3: 0,
+      attendance_streak: 3,
+      total_attended_baths: 4,
+      onboarding_completed: 1,
+      role: 'user',
+      referred_by_id: oleg.lastInsertRowid
+    },
+    {
+      telegram_id: '100005',
+      username: 'denis_wood',
+      first_name: 'Денис',
+      last_name: 'Морозов',
+      full_name: 'Денис Морозов',
+      avatar_url: 'https://images.unsplash.com/photo-1506794778202-cad84cf45f1d?auto=format&fit=crop&w=400&q=80',
+      niche: 'Строительство эко-домов и премиальных бань',
+      requests: 'Ищу надежных поставщиков кедра, лиственницы и банных печей',
+      offers: 'Проектирование и сборка бань под ключ с парными по сибирским традициям',
+      contact: '@denis_wood',
+      bonus_balance: 800,
+      pnc_balance: 800,
+      status_1: 0,
+      status_2: 0,
+      status_3: 0,
+      attendance_streak: 1,
+      total_attended_baths: 2,
+      onboarding_completed: 1,
+      role: 'user',
+      referred_by_id: oleg.lastInsertRowid
+    },
+    {
+      telegram_id: '100006',
+      username: 'sofia_rest',
+      first_name: 'София',
+      last_name: 'Белова',
+      full_name: 'София Белова',
+      avatar_url: 'https://images.unsplash.com/photo-1573496359142-b8d87734a5a2?auto=format&fit=crop&w=400&q=80',
+      niche: 'Ресторанный бизнес и гастрономия',
+      requests: 'Локации под новые видовые террасы в Поляне и Имеретинке',
+      offers: 'Кейтеринг для премиальных событий, аудит кухни, концепция меню',
+      contact: '@sofia_rest',
+      bonus_balance: 1000,
+      pnc_balance: 1000,
+      status_1: 1,
+      status_2: 1,
+      status_3: 0,
+      attendance_streak: 5,
+      total_attended_baths: 8,
+      onboarding_completed: 1,
+      role: 'user',
+      referred_by_id: backwood.lastInsertRowid
+    }
+  ];
+
+  const userIds: number[] = [Number(oleg.lastInsertRowid), Number(backwood.lastInsertRowid)];
+
+  for (const r of residents) {
+    const res = insertUser.run(r);
+    userIds.push(Number(res.lastInsertRowid));
+
+    // Record bonus referral transactions
+    if (r.bonus_balance > 0) {
+      db.prepare(`
+        INSERT INTO bonus_transactions (user_id, amount, reason, type)
+        VALUES (?, ?, 'Начисление бонусов за приглашенных резидентов', 'referral')
+      `).run(res.lastInsertRowid, r.bonus_balance);
+    }
+  }
+
+  // 3. Create 4 nearest Thursday / Saturday picnic dates on a month forward
+  const insertEvent = db.prepare(`
+    INSERT INTO events (
+      title, date, time, location, description, capacity, price_rub,
+      sbp_phone, sbp_bank, sbp_recipient, is_archived
+    ) VALUES (
+      @title, @date, @time, @location, @description, @capacity, @price_rub,
+      @sbp_phone, @sbp_bank, @sbp_recipient, 0
+    )
   `);
 
-  insertShopItem.run(
-    '🏷 Мерч-брелок клуба',
-    100,
-    '🏷',
-    'merch',
-    'Металлический клубный брелок-пропуск с лазерной гравировкой символики Сочи'
+  const e1 = insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-10-22',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, банный комплекс «Горная Вершина»',
+    description: 'Камерный банный выезд для предпринимателей и экспертов. Авторское коллективное парение с пихтовыми и дубовыми вениками, травяной горный чай с сочинским каштановым медом, глубокий нетворкинг и розыгрыш бесплатной проходки на следующую баню!',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  const e2 = insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-10-29',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, вилла с дровяной парной и купелью',
+    description: 'Камерный вечер: 5 часов релакса, нетворкинга без галстуков и обсуждения масштабных идей в теплой клубной атмосфере.',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  const e3 = insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-11-05',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, банный комплекс «Горная Вершина»',
+    description: 'Ноябрьская баня у камина с панорамным видом на заснеженные пики. Сибирский банный чан на травах и розыгрыш проходки.',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  const e4 = insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-11-12',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, банный комплекс «Горная Вершина»',
+    description: 'Клубный четверг: горячий пар, купель из горного ручья и открытый микрофон для взаимных запросов резидентов.',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  // 4. Bookings for Date 1 (e1: 11 confirmed attendees, 4 spots left!)
+  const insertBooking = db.prepare(`
+    INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status)
+    VALUES (?, ?, ?, ?, ?)
+  `);
+
+  // Confirm users for Date 1
+  for (let i = 0; i < Math.min(userIds.length, 7); i++) {
+    insertBooking.run(e1.lastInsertRowid, userIds[i], 'sbp', null, 'confirmed');
+  }
+
+  // Confirm some users for Date 2
+  insertBooking.run(e2.lastInsertRowid, userIds[0], 'sbp', null, 'confirmed');
+  insertBooking.run(e2.lastInsertRowid, userIds[2], 'sbp', null, 'confirmed');
+  insertBooking.run(e2.lastInsertRowid, userIds[4], 'bonus_1000', null, 'confirmed');
+
+  // Add 1 pending verification booking with receipt for admin verification demonstration
+  insertBooking.run(
+    e1.lastInsertRowid,
+    userIds[userIds.length - 1],
+    'sbp',
+    'https://images.unsplash.com/photo-1554224155-8d04cb21cd6c?auto=format&fit=crop&w=600&q=80',
+    'pending_verification'
   );
 
-  insertShopItem.run(
-    '🧢 Фирменная кепка',
-    5000,
-    '🧢',
-    'merch',
-    'Премиальный черный хлопок с вышитым золотым логотипом «Пикники Сочи»'
-  );
-
-  insertShopItem.run(
-    '☕ Термос клуба',
-    4500,
-    '☕',
-    'merch',
-    'Матовый черный термос с вакуумной изоляцией и индикатором температуры'
-  );
-
-  insertShopItem.run(
-    '🎟 Бесплатный проход',
-    15000,
-    '🎟',
-    'ticket',
-    'Эксклюзивный билет на любой оффлайн-выезд или банный пикник клуба'
-  );
-
-  console.log('✅ Sochi Picnics database seeded successfully with Shop and Admins!');
+  console.log('✅ Sochi Picnics clean production database seeded successfully!');
 }
 
-// Execute if run directly
-if (process.argv[1]?.endsWith('seed.ts') || process.argv[1]?.endsWith('seed.js')) {
-  seedData();
-}
+seedData();
+

@@ -1,86 +1,110 @@
 import { Router } from 'express';
+import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { getBotUsername } from '../services/botService.js';
 
 export const authRouter = Router();
 
 function checkIsAdmin(telegramId?: string | null, username?: string | null): boolean {
-  const adminIds = (process.env.ADMIN_TG_IDS || '100001,admin')
+  const adminUsernames = (process.env.ADMIN_USERNAMES || '')
     .split(',')
-    .map(s => s.trim().toLowerCase())
+    .map(u => u.trim().replace(/^@/, '').toLowerCase())
     .filter(Boolean);
 
-  const adminUsernames = (process.env.ADMIN_USERNAMES || 'Olegkabakov,Backwood_Blunts')
+  const adminTgIds = (process.env.ADMIN_TG_IDS || '')
     .split(',')
-    .map(s => s.trim().replace(/^@/, '').toLowerCase())
+    .map(id => id.trim())
     .filter(Boolean);
 
-  if (telegramId && (adminIds.includes(telegramId.toLowerCase()) || telegramId === '100001')) {
+  if (username && adminUsernames.includes(username.toLowerCase())) {
     return true;
   }
-
-  if (username) {
-    const cleanUsername = username.trim().replace(/^@/, '').toLowerCase();
-    if (adminUsernames.includes(cleanUsername)) {
-      return true;
-    }
+  if (telegramId && adminTgIds.includes(telegramId)) {
+    return true;
   }
-
   return false;
 }
 
-// Config endpoint for frontend (bot username, etc.)
 authRouter.get('/config', (_req, res) => {
-  return res.json({
-    botUsername: getBotUsername(),
+  const botUsername = getBotUsername();
+  const defaultEvent = db.prepare('SELECT sbp_phone, sbp_bank, sbp_recipient FROM events ORDER BY date ASC LIMIT 1').get() as any;
+
+  res.json({
+    botUsername,
     appUrl: process.env.APP_URL || 'http://localhost:4100',
-    adminUsernames: (process.env.ADMIN_USERNAMES || 'Olegkabakov,Backwood_Blunts').split(','),
+    sbp_phone: defaultEvent?.sbp_phone || '+7 (928) 445-88-22',
+    sbp_bank: defaultEvent?.sbp_bank || 'Т-Банк / Сбербанк',
+    sbp_recipient: defaultEvent?.sbp_recipient || 'Олег К.',
+    adminUsernames: (process.env.ADMIN_USERNAMES || 'Olegkabakov,Backwood_Blunts').split(',')
   });
 });
 
-// Auth or auto-login with Telegram initData
-authRouter.post('/telegram', (req, res) => {
-  try {
-    const { initData, demoUserId } = req.body;
+/**
+ * Universal Auth: works for both Telegram Mini App (initData) and Web Browser (telegram_id / auth_tg_id / username)
+ */
+authRouter.post('/me', (req, res) => {
+  const { initData, telegram_id, auth_tg_id, username: webUsername } = req.body;
 
-    let tgUser: any = null;
+  let tgUser: any = null;
 
-    if (initData) {
-      const urlParams = new URLSearchParams(initData);
-      const userParam = urlParams.get('user');
+  // 1. Try parsing Telegram WebApp initData
+  if (initData) {
+    try {
+      const params = new URLSearchParams(initData);
+      const userParam = params.get('user');
       if (userParam) {
         tgUser = JSON.parse(userParam);
       }
+    } catch (e) {
+      console.warn('Failed to parse initData user:', e);
     }
+  }
 
-    // Fallback to demo user if no Telegram user (e.g. testing in browser)
-    if (!tgUser) {
-      const targetId = demoUserId ? demoUserId.toString() : '100001';
-      const existingDemo = db.prepare('SELECT * FROM users WHERE telegram_id = ?').get(targetId) as any;
-      if (existingDemo) {
-        const isAdmin = checkIsAdmin(existingDemo.telegram_id, existingDemo.username);
-        if (isAdmin && existingDemo.role !== 'admin') {
-          db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(existingDemo.id);
-          existingDemo.role = 'admin';
+  // 2. Try explicit query/body params (e.g. from web link or localStorage)
+  if (!tgUser) {
+    const rawId = auth_tg_id || telegram_id;
+    if (rawId) {
+      const existing = db.prepare('SELECT * FROM users WHERE telegram_id = ? OR id = ?').get(String(rawId), Number(rawId) || 0) as any;
+      if (existing) {
+        // Update admin role if needed
+        const isAdmin = checkIsAdmin(existing.telegram_id, existing.username);
+        if (isAdmin && existing.role !== 'admin') {
+          db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(existing.id);
+          existing.role = 'admin';
         }
         return res.json({
-          user: existingDemo,
+          user: existing,
           botUsername: getBotUsername(),
-          token: `demo-token-${existingDemo.id}`
+          token: `token-${existing.id}`
         });
       }
-      tgUser = {
-        id: 100001,
-        first_name: 'Алексей',
-        last_name: 'П.',
-        username: 'alexey_it',
-        photo_url: 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=400&q=80'
-      };
     }
 
+    if (webUsername) {
+      const cleanUser = webUsername.replace(/^@/, '').trim();
+      const existing = db.prepare('SELECT * FROM users WHERE LOWER(username) = LOWER(?)').get(cleanUser) as any;
+      if (existing) {
+        const isAdmin = checkIsAdmin(existing.telegram_id, existing.username);
+        if (isAdmin && existing.role !== 'admin') {
+          db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(existing.id);
+          existing.role = 'admin';
+        }
+        return res.json({
+          user: existing,
+          botUsername: getBotUsername(),
+          token: `token-${existing.id}`
+        });
+      }
+    }
+  }
+
+  // 3. If Telegram User was parsed from initData
+  if (tgUser && tgUser.id) {
     const telegramId = tgUser.id.toString();
-    const fullName = `${tgUser.first_name || ''} ${tgUser.last_name || ''}`.trim() || 'Гость Клуба';
     const username = tgUser.username || null;
+    const firstName = tgUser.first_name || '';
+    const lastName = tgUser.last_name || '';
+    const fullName = `${firstName} ${lastName}`.trim() || 'Гость Клуба';
     const avatarUrl = tgUser.photo_url || null;
     const isAdmin = checkIsAdmin(telegramId, username);
 
@@ -89,62 +113,91 @@ authRouter.post('/telegram', (req, res) => {
     if (!user) {
       const insert = db.prepare(`
         INSERT INTO users (
-          telegram_id, username, full_name, avatar_url,
-          pnc_balance, xp, level, role, onboarding_completed
+          telegram_id, username, first_name, last_name, full_name, avatar_url,
+          bonus_balance, pnc_balance, role, onboarding_completed
         ) VALUES (
-          ?, ?, ?, ?,
-          500, 100, 'Резидент', ?, 0
+          ?, ?, ?, ?, ?, ?,
+          0, 0, ?, 0
         )
-      `).run(telegramId, username, fullName, avatarUrl, isAdmin ? 'admin' : 'user');
+      `).run(
+        telegramId,
+        username,
+        firstName,
+        lastName,
+        fullName,
+        avatarUrl,
+        isAdmin ? 'admin' : 'user'
+      );
 
       user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
     } else {
-      // Update role if admin
+      // Update role if changed to admin
       if (isAdmin && user.role !== 'admin') {
         db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(user.id);
         user.role = 'admin';
       }
-      // Update username if changed
-      if (username && user.username !== username) {
-        db.prepare("UPDATE users SET username = ? WHERE id = ?").run(username, user.id);
-        user.username = username;
+      if (avatarUrl && avatarUrl !== user.avatar_url) {
+        db.prepare('UPDATE users SET avatar_url = ? WHERE id = ?').run(avatarUrl, user.id);
+        user.avatar_url = avatarUrl;
       }
     }
 
     return res.json({
       user,
       botUsername: getBotUsername(),
-      token: `user-token-${user.id}`
+      token: `token-${user.id}`
     });
-  } catch (error: any) {
-    console.error('Auth error:', error);
-    return res.status(500).json({ error: error.message || 'Authentication failed' });
   }
+
+  // 4. Fallback for unauthenticated Web visitors: return null user so Frontend displays Web Login
+  return res.json({
+    user: null,
+    botUsername: getBotUsername(),
+    isWebVisitor: true
+  });
 });
 
-// Switch user for easy demo testing
-authRouter.get('/demo-users', (_req, res) => {
-  const users = db.prepare('SELECT id, telegram_id, username, full_name, niche, level, role, avatar_url FROM users').all();
-  return res.json(users);
-});
+/**
+ * Quick Web Login by Telegram username or Phone
+ */
+authRouter.post('/web-login', (req, res) => {
+  const { contact } = req.body;
+  if (!contact || typeof contact !== 'string' || !contact.trim()) {
+    return res.status(400).json({ error: 'Укажите ваш Telegram @username или телефон' });
+  }
 
-// Get current user profile
-authRouter.get('/me', (req, res) => {
-  const userId = req.headers['x-user-id'] || 1;
-  const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
+  const cleanContact = contact.trim().replace(/^@/, '');
+  const isAdmin = checkIsAdmin(null, cleanContact);
+
+  let user = db.prepare(`
+    SELECT * FROM users 
+    WHERE LOWER(username) = LOWER(?) OR contact LIKE ?
+  `).get(cleanContact, `%${cleanContact}%`) as any;
+
   if (!user) {
-    return res.status(404).json({ error: 'User not found' });
-  }
-
-  // Double check admin status by username
-  const isAdmin = checkIsAdmin(user.telegram_id, user.username);
-  if (isAdmin && user.role !== 'admin') {
+    // Generate web guest user
+    const pseudoTgId = `web_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
+    const insert = db.prepare(`
+      INSERT INTO users (
+        telegram_id, username, full_name, contact,
+        bonus_balance, pnc_balance, role, onboarding_completed
+      ) VALUES (?, ?, ?, ?, 0, 0, ?, 0)
+    `).run(
+      pseudoTgId,
+      cleanContact,
+      cleanContact,
+      `@${cleanContact}`,
+      isAdmin ? 'admin' : 'user'
+    );
+    user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
+  } else if (isAdmin && user.role !== 'admin') {
     db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(user.id);
     user.role = 'admin';
   }
 
   return res.json({
-    ...user,
+    user,
     botUsername: getBotUsername(),
+    token: `token-${user.id}`
   });
 });
