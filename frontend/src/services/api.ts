@@ -1,4 +1,4 @@
-import { User, PicnicEvent, BookingAdminItem, ReferralItem, BonusTransaction } from '../types';
+import { User, PicnicEvent, BookingAdminItem, ReferralItem, BonusTransaction, ReferralStatsResponse } from '../types';
 
 const API_BASE = '/api';
 
@@ -208,6 +208,18 @@ export const api = {
     return request<{ success: boolean; user: User }>(`/admin/users/${userId}/adjust-bonus`, {
       method: 'POST',
       body: JSON.stringify({ amount, reason })
+    });
+  },
+
+  async adminGetReferralStats() {
+    return request<ReferralStatsResponse>('/admin/referrals-stats', {
+      method: 'GET'
+    });
+  },
+
+  async getResident(id: number) {
+    return request<{ resident: User }>(`/networking/resident/${id}`, {
+      method: 'GET'
     });
   }
 };

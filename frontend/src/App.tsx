@@ -7,12 +7,14 @@ import { ProfileView } from './views/ProfileView';
 import { AdminView } from './views/AdminView';
 import { OnboardingModal } from './views/OnboardingModal';
 import { WebAuthModal } from './views/WebAuthModal';
+import { ResidentCardModal } from './components/ResidentCardModal';
 import { Flame, Users, User as UserIcon, ShieldCheck } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [botUsername, setBotUsername] = useState('PicnicSochi_bot');
   const [activeTab, setActiveTab] = useState<'picnic' | 'residents' | 'profile' | 'admin'>('picnic');
+  const [selectedResidentCard, setSelectedResidentCard] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [showWebAuth, setShowWebAuth] = useState(false);
 
@@ -67,6 +69,19 @@ export const App: React.FC = () => {
         } else {
           // Web visitor without Telegram data -> show WebAuthModal
           setShowWebAuth(true);
+        }
+
+        // Check for resident card deep link (startapp=card_<userId> or start_param=card_<userId>)
+        const startParam = tg?.initDataUnsafe?.start_param || urlParams.get('startapp') || urlParams.get('start') || urlParams.get('tgWebAppStartParam') || urlParams.get('card');
+        if (startParam && startParam.startsWith('card_')) {
+          const cardUserId = parseInt(startParam.replace('card_', ''), 10);
+          if (cardUserId) {
+            api.getResident(cardUserId)
+              .then(res => {
+                if (res?.resident) setSelectedResidentCard(res.resident);
+              })
+              .catch(err => console.error('Failed to load deep-linked card:', err));
+          }
         }
       } catch (err) {
         console.error('Initialization error:', err);
@@ -237,6 +252,14 @@ export const App: React.FC = () => {
           <OnboardingModal
             user={user}
             onCompleted={handleUserUpdated}
+          />
+        )}
+
+        {/* Modal: Deep Linked Resident Card */}
+        {selectedResidentCard && (
+          <ResidentCardModal
+            resident={selectedResidentCard}
+            onClose={() => setSelectedResidentCard(null)}
           />
         )}
       </div>

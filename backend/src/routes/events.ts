@@ -49,10 +49,25 @@ eventsRouter.get('/upcoming', (req, res) => {
     // Raffle Winner info if selected
     let raffleWinner = null;
     if (event.raffle_winner_id) {
-      raffleWinner = db.prepare(`
+      const winnerUser = db.prepare(`
         SELECT id, full_name, first_name, last_name, avatar_url, niche 
         FROM users WHERE id = ?
-      `).get(event.raffle_winner_id);
+      `).get(event.raffle_winner_id) as any;
+
+      if (winnerUser) {
+        const nextEv = db.prepare(`
+          SELECT date, title FROM events 
+          WHERE date > ? AND is_archived = 0 
+          ORDER BY date ASC 
+          LIMIT 1
+        `).get(event.date) as any;
+
+        raffleWinner = {
+          ...winnerUser,
+          next_event_date: nextEv ? nextEv.date : null,
+          next_event_title: nextEv ? nextEv.title : null
+        };
+      }
     }
 
     return {

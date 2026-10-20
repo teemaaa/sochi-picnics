@@ -300,15 +300,18 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
           </div>
 
           {currentEvent.raffle_winner && (
-            <div className="p-3 bg-gradient-to-r from-[#D4AF37]/15 to-transparent border border-[#D4AF37]/40 rounded-xl flex items-center gap-3">
-              <Trophy className="w-5 h-5 text-[#D4AF37] shrink-0" />
-              <div>
-                <span className="block text-[11px] font-bold text-[#F3E5AB]">
-                  Победитель розыгрыша проходки:
-                </span>
-                <span className="text-xs text-white font-semibold">
-                  {currentEvent.raffle_winner.full_name} ({currentEvent.raffle_winner.niche || 'Резидент'})
-                </span>
+            <div className="p-3.5 bg-gradient-to-r from-[#D4AF37]/20 via-[#D4AF37]/10 to-transparent border border-[#D4AF37]/50 rounded-2xl flex items-start gap-3 shadow-lg">
+              <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-[#D4AF37] to-[#AA7C11] flex items-center justify-center text-black shrink-0 shadow-md">
+                <Trophy className="w-5 h-5 fill-black" />
+              </div>
+              <div className="space-y-0.5 min-w-0">
+                <div className="text-[11px] font-bold text-[#F3E5AB] flex items-center gap-1.5 flex-wrap">
+                  <span>🏆 Победитель розыгрыша:</span>
+                  <span className="text-white font-extrabold">{currentEvent.raffle_winner.full_name}</span>
+                </div>
+                <div className="text-[11px] text-emerald-400 font-medium leading-tight">
+                  🎁 Выиграл бесплатную проходку на следующую встречу ({currentEvent.raffle_winner.next_event_date ? formatDateLabel(currentEvent.raffle_winner.next_event_date).full : 'следующий пикник'}) — уже в списке участников!
+                </div>
               </div>
             </div>
           )}

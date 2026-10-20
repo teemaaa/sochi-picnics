@@ -4,7 +4,7 @@ import path from 'path';
 import fs from 'fs';
 import dotenv from 'dotenv';
 import { initDatabase, db } from './db/database.js';
-import { seedData } from './db/seed.js';
+import { seedEventsOnly } from './db/seed.js';
 import { authRouter } from './routes/auth.js';
 import { onboardingRouter } from './routes/onboarding.js';
 import { eventsRouter } from './routes/events.js';
@@ -22,11 +22,11 @@ const PORT = process.env.PORT || 4100;
 // Initialize Database & upload folders
 initDatabase();
 
-// Auto-seed if database has no events
-const eventsCount = db.prepare('SELECT count(*) as count FROM events').get() as any;
+// Auto-seed only default upcoming picnic dates if empty
+const eventsCount = db.prepare('SELECT count(*) as count FROM events WHERE is_archived = 0').get() as any;
 if (!eventsCount || eventsCount.count === 0) {
-  console.log('Database empty, initializing clean production seed data...');
-  seedData();
+  console.log('Database has no picnic dates, initializing 4 upcoming dates...');
+  seedEventsOnly();
 }
 
 app.use(cors());

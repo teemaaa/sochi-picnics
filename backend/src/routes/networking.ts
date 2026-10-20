@@ -50,3 +50,24 @@ networkingRouter.get('/residents', (req, res) => {
 
   return res.json({ residents });
 });
+
+/**
+ * Get single resident by ID
+ */
+networkingRouter.get('/resident/:id', (req, res) => {
+  const residentId = Number(req.params.id);
+  const resident = db.prepare(`
+    SELECT id, telegram_id, username, first_name, last_name, full_name,
+           avatar_url, niche, requests, offers, contact,
+           bonus_balance, status_1, status_2, status_3,
+           attendance_streak, total_attended_baths, has_paid_visit, role, created_at
+    FROM users 
+    WHERE id = ?
+  `).get(residentId);
+
+  if (!resident) {
+    return res.status(404).json({ error: 'Резидент не найден' });
+  }
+
+  return res.json({ resident });
+});

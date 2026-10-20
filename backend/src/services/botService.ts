@@ -115,6 +115,41 @@ export async function initTelegramBot(): Promise<Bot | null> {
           }
         }
 
+        // Handle Resident Card deep link (card_<userId>)
+        if (match && match.startsWith('card_')) {
+          const cardUserId = parseInt(match.replace('card_', ''), 10);
+          if (cardUserId) {
+            const resident = db.prepare('SELECT * FROM users WHERE id = ?').get(cardUserId) as any;
+            if (resident) {
+              const cardKeyboard = new InlineKeyboard();
+              const residentUsername = (resident.username || '').replace(/^@/, '');
+              if (residentUsername) {
+                cardKeyboard.url('💬 Написать в Telegram', `https://t.me/${residentUsername}`);
+              }
+              const cardAppUrl = `${webAppUrl}?startapp=card_${resident.id}`;
+              if (isHttps) {
+                cardKeyboard.row().webApp('📲 Открыть визитку в приложении', cardAppUrl);
+              } else {
+                cardKeyboard.row().url('📲 Открыть визитку', cardAppUrl);
+              }
+
+              await ctx.reply(
+                `💳 <b>КЛУБНАЯ ВИЗИТКА РЕЗИДЕНТА</b>\n\n` +
+                `👤 <b>${resident.full_name}</b>\n` +
+                `💼 <b>Ниша:</b> ${resident.niche || 'Резидент клуба'}\n` +
+                (resident.requests ? `🔍 <b>Ищет:</b> ${resident.requests}\n` : '') +
+                (resident.offers ? `🤝 <b>Может дать:</b> ${resident.offers}\n` : '') +
+                `\n🌲 <i>Сообщество «Пикники Сочи»</i>`,
+                {
+                  parse_mode: 'HTML',
+                  reply_markup: cardKeyboard
+                }
+              );
+              return;
+            }
+          }
+        }
+
         // Welcome message with Mini App WebApp Button
         const keyboard = new InlineKeyboard();
         if (isHttps) {

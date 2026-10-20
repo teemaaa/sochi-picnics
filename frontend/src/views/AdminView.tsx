@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { User, BookingAdminItem } from '../types';
+import { User, BookingAdminItem, ReferralStatsResponse } from '../types';
 import { api } from '../services/api';
 import {
   ShieldCheck, Check, X, Calendar, Trophy, Users,
-  Flame, Plus, RefreshCw, Eye, Sparkles, ExternalLink
+  Flame, Plus, RefreshCw, Eye, Sparkles, ExternalLink,
+  ChevronDown, ChevronUp, Gift, Award
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -12,10 +13,12 @@ interface Props {
 }
 
 export const AdminView: React.FC<Props> = ({ user }) => {
-  const [tab, setTab] = useState<'bookings' | 'raffle' | 'events' | 'users'>('bookings');
+  const [tab, setTab] = useState<'bookings' | 'raffle' | 'referrals' | 'events' | 'users'>('bookings');
   const [bookings, setBookings] = useState<BookingAdminItem[]>([]);
   const [events, setEvents] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<User[]>([]);
+  const [referralStats, setReferralStats] = useState<ReferralStatsResponse | null>(null);
+  const [expandedInviterIds, setExpandedInviterIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
 
   // Modal / preview states
@@ -39,14 +42,16 @@ export const AdminView: React.FC<Props> = ({ user }) => {
   const loadData = async () => {
     try {
       setLoading(true);
-      const [bookingsRes, eventsRes, usersRes] = await Promise.all([
+      const [bookingsRes, eventsRes, usersRes, refStatsRes] = await Promise.all([
         api.adminGetBookings(),
         api.adminGetEvents(),
-        api.adminGetUsers()
+        api.adminGetUsers(),
+        api.adminGetReferralStats().catch(() => null)
       ]);
       setBookings(bookingsRes.bookings || []);
       setEvents(eventsRes.events || []);
       setUsersList(usersRes.users || []);
+      if (refStatsRes) setReferralStats(refStatsRes);
 
       if (eventsRes.events && eventsRes.events.length > 0 && !raffleEventId) {
         setRaffleEventId(eventsRes.events[0].id);
@@ -100,8 +105,8 @@ export const AdminView: React.FC<Props> = ({ user }) => {
         .filter(b => b.event_id === raffleEventId && b.status === 'confirmed')
         .map(b => b.user_name);
 
-      if (candidates.length === 0) {
-        alert('Нет подтвержденных участников для розыгрыша');
+      if (candidates.length < 2) {
+        alert('Для проведения розыгрыша нужно минимум 2 подтвержденных участника');
         setIsRaffling(false);
         return;
       }
@@ -138,6 +143,12 @@ export const AdminView: React.FC<Props> = ({ user }) => {
       console.error(err);
       setIsRaffling(false);
     }
+  };
+
+  const toggleExpandInviter = (inviterId: number) => {
+    setExpandedInviterIds(prev =>
+      prev.includes(inviterId) ? prev.filter(id => id !== inviterId) : [...prev, inviterId]
+    );
   };
 
   // 4. Create Event
@@ -208,10 +219,10 @@ export const AdminView: React.FC<Props> = ({ user }) => {
       )}
 
       {/* Tabs */}
-      <div className="flex rounded-xl bg-black/40 p-1 border border-white/5 gap-1">
+      <div className="flex rounded-xl bg-black/40 p-1 border border-white/5 gap-1 overflow-x-auto">
         <button
           onClick={() => setTab('bookings')}
-          className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
             tab === 'bookings'
               ? 'bg-[#D4AF37] text-black shadow-md'
               : 'text-neutral-400 hover:text-white'
@@ -221,7 +232,7 @@ export const AdminView: React.FC<Props> = ({ user }) => {
         </button>
         <button
           onClick={() => setTab('raffle')}
-          className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
             tab === 'raffle'
               ? 'bg-[#D4AF37] text-black shadow-md'
               : 'text-neutral-400 hover:text-white'
@@ -230,8 +241,18 @@ export const AdminView: React.FC<Props> = ({ user }) => {
           🎰 Рандомайзер
         </button>
         <button
+          onClick={() => setTab('referrals')}
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
+            tab === 'referrals'
+              ? 'bg-[#D4AF37] text-black shadow-md'
+              : 'text-neutral-400 hover:text-white'
+          }`}
+        >
+          📊 Рефералы ({referralStats?.total_invites || 0})
+        </button>
+        <button
           onClick={() => setTab('events')}
-          className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
             tab === 'events'
               ? 'bg-[#D4AF37] text-black shadow-md'
               : 'text-neutral-400 hover:text-white'
@@ -241,7 +262,7 @@ export const AdminView: React.FC<Props> = ({ user }) => {
         </button>
         <button
           onClick={() => setTab('users')}
-          className={`flex-1 py-2 rounded-lg text-xs font-bold transition-all ${
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
             tab === 'users'
               ? 'bg-[#D4AF37] text-black shadow-md'
               : 'text-neutral-400 hover:text-white'
@@ -445,6 +466,163 @@ export const AdminView: React.FC<Props> = ({ user }) => {
             <Trophy className="w-5 h-5 fill-current" />
             <span>{isRaffling ? 'Идет розыгрыш...' : '🎰 Запустить рандомайзер среди участников'}</span>
           </button>
+        </div>
+      )}
+
+      {/* TAB: REFERRAL ANALYTICS */}
+      {tab === 'referrals' && (
+        <div className="space-y-4">
+          {/* Summary Metric Cards */}
+          <div className="grid grid-cols-2 gap-3">
+            <div className="p-4 rounded-2xl bg-[#181B20] border border-[#D4AF37]/30 text-center space-y-1">
+              <span className="text-[10px] uppercase font-bold text-neutral-400 block tracking-wider">
+                Всего приглашений
+              </span>
+              <span className="text-2xl font-black text-[#F3E5AB]">
+                {referralStats?.total_invites || 0}
+              </span>
+              <span className="text-[10px] text-neutral-500 block">
+                перешли по реф-ссылкам
+              </span>
+            </div>
+
+            <div className="p-4 rounded-2xl bg-[#181B20] border border-emerald-500/30 text-center space-y-1">
+              <span className="text-[10px] uppercase font-bold text-neutral-400 block tracking-wider">
+                Оплативших выезды
+              </span>
+              <span className="text-2xl font-black text-emerald-400">
+                {referralStats?.paying_referrals || 0}
+              </span>
+              <span className="text-[10px] text-neutral-500 block">
+                купили хотя бы 1 пикник
+              </span>
+            </div>
+          </div>
+
+          {/* Inviters List Table */}
+          <div className="p-4 rounded-3xl bg-[#181B20] border border-white/10 space-y-3">
+            <div className="flex items-center justify-between border-b border-white/10 pb-2.5">
+              <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                <Gift className="w-4 h-4 text-[#D4AF37]" />
+                Топ резидентов по приглашениям
+              </h3>
+              <span className="text-[10px] text-neutral-400">
+                {referralStats?.inviters?.length || 0} амбассадоров
+              </span>
+            </div>
+
+            {(!referralStats?.inviters || referralStats.inviters.length === 0) ? (
+              <div className="p-6 text-center text-xs text-neutral-400">
+                Пока никто не пригласил новых участников.
+              </div>
+            ) : (
+              <div className="space-y-2.5">
+                {referralStats.inviters.map(inviter => {
+                  const isExpanded = expandedInviterIds.includes(inviter.id);
+                  return (
+                    <div
+                      key={inviter.id}
+                      className="rounded-2xl bg-black/40 border border-white/5 overflow-hidden transition-all"
+                    >
+                      {/* Inviter Row Header */}
+                      <div
+                        onClick={() => toggleExpandInviter(inviter.id)}
+                        className="p-3 flex items-center justify-between cursor-pointer hover:bg-white/5 transition-colors"
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <img
+                            src={inviter.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80'}
+                            alt={inviter.full_name}
+                            className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
+                          />
+                          <div className="min-w-0">
+                            <div className="text-xs font-bold text-white truncate">
+                              {inviter.full_name}
+                            </div>
+                            <div className="text-[10px] text-neutral-400 truncate">
+                              @{inviter.username || 'user'} • Баланс: {inviter.bonus_balance} бонусов
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-2 shrink-0">
+                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-bold bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/30">
+                            👥 {inviter.invitees_count} чел
+                          </span>
+                          <button className="text-neutral-400 hover:text-white p-1">
+                            {isExpanded ? <ChevronUp className="w-4 h-4" /> : <ChevronDown className="w-4 h-4" />}
+                          </button>
+                        </div>
+                      </div>
+
+                      {/* Expandable Invitees List */}
+                      {isExpanded && (
+                        <div className="px-3 pb-3 pt-1 border-t border-white/5 space-y-2 bg-black/60">
+                          <div className="text-[10px] uppercase font-bold text-neutral-400 tracking-wider">
+                            Приглашенные участники ({inviter.invitees.length}):
+                          </div>
+
+                          <div className="space-y-1.5">
+                            {inviter.invitees.map(invitee => (
+                              <div
+                                key={invitee.id}
+                                className="p-2.5 rounded-xl bg-[#14161A] border border-white/5 flex items-center justify-between text-xs"
+                              >
+                                <div className="flex items-center gap-2 min-w-0">
+                                  <img
+                                    src={invitee.avatar_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=100&q=80'}
+                                    alt={invitee.full_name}
+                                    className="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <div className="font-semibold text-white truncate">
+                                      {invitee.full_name}
+                                      {invitee.username && (
+                                        <span className="text-neutral-400 text-[10px] ml-1.5 font-normal">
+                                          (@{invitee.username})
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="text-[10px] text-neutral-400">
+                                      Регистрация: {invitee.created_at ? new Date(invitee.created_at).toLocaleDateString('ru-RU') : 'недавно'}
+                                    </div>
+                                  </div>
+                                </div>
+
+                                <div className="flex flex-col items-end gap-1 shrink-0 ml-2">
+                                  {/* Onboarding Badge */}
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                      invitee.onboarding_completed
+                                        ? 'bg-emerald-950/60 text-emerald-300 border border-emerald-500/30'
+                                        : 'bg-neutral-800 text-neutral-400 border border-white/5'
+                                    }`}
+                                  >
+                                    {invitee.onboarding_completed ? '✅ Анкета' : '⏳ Без анкеты'}
+                                  </span>
+
+                                  {/* Payment Status Badge */}
+                                  <span
+                                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold ${
+                                      invitee.has_paid
+                                        ? 'bg-emerald-500 text-black shadow-sm'
+                                        : 'bg-white/5 text-neutral-400'
+                                    }`}
+                                  >
+                                    {invitee.has_paid ? '🟢 Оплачен' : '⚪️ Не оплачен'}
+                                  </span>
+                                </div>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
         </div>
       )}
 

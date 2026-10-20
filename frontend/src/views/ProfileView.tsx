@@ -3,7 +3,7 @@ import { User, ReferralItem, BonusTransaction } from '../types';
 import { api } from '../services/api';
 import {
   Trophy, Flame, Award, Gift, Copy, Check, Share2, Users,
-  Edit3, ShieldCheck, Calendar, ArrowRight, Sparkles
+  Edit3, ShieldCheck, Calendar, ArrowRight, Sparkles, QrCode, Settings
 } from 'lucide-react';
 
 interface Props {
@@ -16,8 +16,10 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   const [transactions, setTransactions] = useState<BonusTransaction[]>([]);
   const [tgLink, setTgLink] = useState('');
   const [webLink, setWebLink] = useState('');
+  const [botUsername, setBotUsername] = useState('PicnicSochi_bot');
   const [copiedTg, setCopiedTg] = useState(false);
   const [copiedWeb, setCopiedWeb] = useState(false);
+  const [copiedCard, setCopiedCard] = useState(false);
 
   // Edit questionnaire modal
   const [showEdit, setShowEdit] = useState(false);
@@ -71,6 +73,25 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
     }
   };
 
+  const handleShareResidentCard = () => {
+    const cardUrl = `https://t.me/${botUsername}?start=card_${user.id}`;
+    const text = encodeURIComponent(
+      `🌲 Клубный Резидент «Пикники Сочи»\n` +
+      `👤 ${user.full_name}\n` +
+      `💼 ${user.niche || 'Бизнес & IT'}\n\n` +
+      `Визитка в клубе: ${cardUrl}`
+    );
+    const tgShareUrl = `https://t.me/share/url?url=${encodeURIComponent(cardUrl)}&text=${text}`;
+
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(tgShareUrl);
+    } else {
+      navigator.clipboard.writeText(cardUrl);
+      setCopiedCard(true);
+      setTimeout(() => setCopiedCard(false), 2500);
+    }
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
     try {
@@ -102,130 +123,180 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
   return (
     <div className="p-4 space-y-5 pb-24 animate-fade-in">
-      {/* 1. Luxury Resident Gold Card */}
-      <div className="relative rounded-3xl p-6 bg-gradient-to-tr from-[#1B1E24] via-[#14161A] to-[#252A33] border-2 border-[#D4AF37]/50 shadow-2xl overflow-hidden">
-        {/* Background Ambient Glow */}
-        <div className="absolute top-0 right-0 w-44 h-44 bg-[#D4AF37]/10 rounded-full blur-3xl pointer-events-none" />
+      {/* 1. 3D Luxury Gold Club Card */}
+      <div 
+        className="relative rounded-3xl p-5 select-none text-black shadow-2xl overflow-hidden cursor-default transition-all duration-300"
+        style={{
+          background: 'linear-gradient(135deg, #BF953F 0%, #FCF6BA 28%, #B38728 55%, #FBF5B7 78%, #AA771C 100%)',
+          boxShadow: '0 20px 35px -10px rgba(212, 175, 55, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.8), inset 0 -2px 4px rgba(0, 0, 0, 0.35)',
+          border: '1px solid rgba(255, 255, 255, 0.5)'
+        }}
+      >
+        {/* Subtle holographic sheen */}
+        <div className="absolute inset-0 bg-gradient-to-tr from-white/20 via-transparent to-black/10 pointer-events-none" />
 
-        <div className="flex items-start justify-between relative z-10">
-          <div>
-            <div className="text-[10px] font-bold text-[#D4AF37] tracking-widest uppercase flex items-center gap-1.5 mb-1">
-              <Sparkles className="w-3.5 h-3.5" />
-              Клубная Карта Резидента
+        <div className="relative z-10 space-y-4">
+          {/* Header of Gold Card */}
+          <div className="flex items-start justify-between">
+            <div>
+              <div className="text-[11px] font-black tracking-widest uppercase text-black/90 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 fill-black" />
+                <span>КЛУБНАЯ КАРТА: ЗОЛОТАЯ</span>
+              </div>
+              <div className="text-[10px] font-extrabold text-amber-950/80 tracking-wider">
+                SOCHI PICNICS RESIDENCE
+              </div>
             </div>
-            <h2 className="text-xl font-extrabold text-white tracking-wide">
+
+            <div className="flex items-center gap-2">
+              <span className="text-[10px] bg-black/20 text-black px-2 py-0.5 rounded-lg font-mono font-black border border-black/15">
+                № {String(user.id).padStart(4, '0')}
+              </span>
+              <button
+                onClick={() => {
+                  setEditFirst(user.first_name || '');
+                  setEditLast(user.last_name || '');
+                  setEditNiche(user.niche || '');
+                  setEditRequests(user.requests || '');
+                  setEditOffers(user.offers || '');
+                  setEditContact(user.contact || '');
+                  setShowEdit(true);
+                }}
+                className="px-2.5 py-1 rounded-lg bg-black/20 hover:bg-black/30 text-black text-[11px] font-bold flex items-center gap-1 border border-black/20 transition-all cursor-pointer shadow-sm active:scale-95"
+                title="Редактировать анкету"
+              >
+                <Settings className="w-3.5 h-3.5" />
+                <span>⚙️ Анкета</span>
+              </button>
+            </div>
+          </div>
+
+          {/* User Name & Niche */}
+          <div className="pt-1">
+            <h2 className="text-xl font-black uppercase text-black tracking-wide drop-shadow-sm truncate">
               {user.full_name}
             </h2>
-            <p className="text-xs text-neutral-400 mt-0.5">
+            <p className="text-xs font-bold text-amber-950 truncate mt-0.5">
               {user.niche || 'Резидент клуба'}
             </p>
           </div>
 
-          <img
-            src={user.avatar_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80'}
-            alt={user.full_name}
-            className="w-14 h-14 rounded-2xl object-cover border-2 border-[#D4AF37] shadow-lg shrink-0"
-          />
-        </div>
-
-        {/* Bonus Balance Highlight */}
-        <div className="mt-5 p-3.5 rounded-2xl bg-black/60 border border-[#D4AF37]/30 flex items-center justify-between">
-          <div>
-            <span className="text-[10px] text-neutral-400 uppercase tracking-wider block">
-              Бонусный баланс
-            </span>
-            <div className="text-2xl font-black text-[#F3E5AB]">
-              {bonusCount} <span className="text-sm font-bold text-[#D4AF37]">бонусов</span>
-            </div>
-          </div>
-          <div className="text-right text-[11px] text-neutral-300">
-            <span className="text-emerald-400 font-semibold block">1 000 бонусов =</span>
-            <span>1 бесплатный пикник</span>
-          </div>
-        </div>
-
-        {/* 6.2 Club Status Badges & Progress */}
-        <div className="mt-4 pt-4 border-t border-white/10 space-y-3">
-          <div className="text-[11px] font-bold text-neutral-300 uppercase tracking-wider flex items-center justify-between">
-            <span>Клубные Статусы:</span>
-            <button
-              onClick={() => {
-                setEditFirst(user.first_name || '');
-                setEditLast(user.last_name || '');
-                setEditNiche(user.niche || '');
-                setEditRequests(user.requests || '');
-                setEditOffers(user.offers || '');
-                setEditContact(user.contact || '');
-                setShowEdit(true);
-              }}
-              className="text-[11px] text-[#D4AF37] hover:underline flex items-center gap-1 cursor-pointer"
-            >
-              <Edit3 className="w-3 h-3" />
-              <span>Редактировать анкету</span>
-            </button>
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            {/* СТАТУС-1 */}
-            <div
-              className={`p-2.5 rounded-xl border text-center transition-all ${
-                user.status_1
-                  ? 'bg-emerald-950/50 border-emerald-500 text-white shadow-md'
-                  : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
-              }`}
-            >
-              <Award className={`w-5 h-5 mx-auto mb-1 ${user.status_1 ? 'text-emerald-400 fill-emerald-400/20' : 'text-neutral-600'}`} />
-              <div className="text-[10px] font-extrabold uppercase">СТАТУС-1</div>
-              <div className="text-[9px] mt-0.5 leading-tight">
-                {user.status_1 ? 'Получен! (10 реф.)' : `${bonusCount}/1000 бонусов`}
-              </div>
-            </div>
-
-            {/* СТАТУС-2 */}
-            <div
-              className={`p-2.5 rounded-xl border text-center transition-all ${
-                user.status_2
-                  ? 'bg-amber-950/50 border-amber-500 text-white shadow-md'
-                  : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
-              }`}
-            >
-              <Flame className={`w-5 h-5 mx-auto mb-1 ${user.status_2 ? 'text-amber-400 fill-amber-400/20' : 'text-neutral-600'}`} />
-              <div className="text-[10px] font-extrabold uppercase">СТАТУС-2</div>
-              <div className="text-[9px] mt-0.5 leading-tight">
-                {user.status_2 ? '3 бани подряд!' : `Стрик: ${streakCount}/3`}
-              </div>
-            </div>
-
-            {/* СТАТУС-3 */}
-            <div
-              className={`p-2.5 rounded-xl border text-center transition-all ${
-                user.status_3
-                  ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-white shadow-md'
-                  : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
-              }`}
-            >
-              <Trophy className={`w-5 h-5 mx-auto mb-1 ${user.status_3 ? 'text-[#D4AF37] fill-[#D4AF37]/20' : 'text-neutral-600'}`} />
-              <div className="text-[10px] font-extrabold uppercase">СТАТУС-3</div>
-              <div className="text-[9px] mt-0.5 leading-tight">
-                {user.status_3 ? '10+ бань!' : `${bathsCount}/10 бань`}
-              </div>
-            </div>
-          </div>
-
-          {/* Progress bar to STATUS-3 */}
-          <div>
-            <div className="flex items-center justify-between text-[11px] text-neutral-400 mb-1">
-              <span>Прогресс до СТАТУС-3 (10 посещений):</span>
-              <span className="font-bold text-white">{Math.min(10, bathsCount)} / 10</span>
-            </div>
-            <div className="w-full h-2 rounded-full bg-black/60 overflow-hidden border border-white/5">
-              <div
-                className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] transition-all duration-500"
-                style={{ width: `${Math.min(100, (bathsCount / 10) * 100)}%` }}
-              />
+          {/* Bottom Card Footer: Valid thru & PNC balance */}
+          <div className="pt-2 border-t border-black/15 flex items-center justify-between text-xs font-black text-black">
+            <span className="tracking-wider">ГОДЕН ДО: 12/26</span>
+            <div className="px-3 py-1 rounded-xl bg-black/20 border border-black/25 flex items-center gap-1.5 shadow-sm">
+              <span className="text-[10px] uppercase font-bold text-black/80">БАЛАНС PNC:</span>
+              <span className="text-sm font-black text-black">{bonusCount}</span>
             </div>
           </div>
         </div>
+      </div>
+
+      {/* 2. Club Status Badges & Progress */}
+      <div className="p-4 rounded-3xl bg-[#14161A] border border-white/10 space-y-3">
+        <div className="text-[11px] font-bold text-neutral-300 uppercase tracking-wider flex items-center justify-between">
+          <span>Клубные Статусы:</span>
+          <span className="text-[10px] text-neutral-400">1000 бонусов = бесплатный пикник</span>
+        </div>
+
+        <div className="grid grid-cols-3 gap-2">
+          {/* СТАТУС-1 */}
+          <div
+            className={`p-2.5 rounded-xl border text-center transition-all ${
+              user.status_1
+                ? 'bg-emerald-950/50 border-emerald-500 text-white shadow-md'
+                : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
+            }`}
+          >
+            <Award className={`w-5 h-5 mx-auto mb-1 ${user.status_1 ? 'text-emerald-400 fill-emerald-400/20' : 'text-neutral-600'}`} />
+            <div className="text-[10px] font-extrabold uppercase">СТАТУС-1</div>
+            <div className="text-[9px] mt-0.5 leading-tight">
+              {user.status_1 ? 'Получен! (10 реф.)' : `${bonusCount}/1000 бонусов`}
+            </div>
+          </div>
+
+          {/* СТАТУС-2 */}
+          <div
+            className={`p-2.5 rounded-xl border text-center transition-all ${
+              user.status_2
+                ? 'bg-amber-950/50 border-amber-500 text-white shadow-md'
+                : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
+            }`}
+          >
+            <Flame className={`w-5 h-5 mx-auto mb-1 ${user.status_2 ? 'text-amber-400 fill-amber-400/20' : 'text-neutral-600'}`} />
+            <div className="text-[10px] font-extrabold uppercase">СТАТУС-2</div>
+            <div className="text-[9px] mt-0.5 leading-tight">
+              {user.status_2 ? '3 бани подряд!' : `Стрик: ${streakCount}/3`}
+            </div>
+          </div>
+
+          {/* СТАТУС-3 */}
+          <div
+            className={`p-2.5 rounded-xl border text-center transition-all ${
+              user.status_3
+                ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-white shadow-md'
+                : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
+            }`}
+          >
+            <Trophy className={`w-5 h-5 mx-auto mb-1 ${user.status_3 ? 'text-[#D4AF37] fill-[#D4AF37]/20' : 'text-neutral-600'}`} />
+            <div className="text-[10px] font-extrabold uppercase">СТАТУС-3</div>
+            <div className="text-[9px] mt-0.5 leading-tight">
+              {user.status_3 ? '10+ бань!' : `${bathsCount}/10 бань`}
+            </div>
+          </div>
+        </div>
+
+        {/* Progress bar to STATUS-3 */}
+        <div>
+          <div className="flex items-center justify-between text-[11px] text-neutral-400 mb-1">
+            <span>Прогресс до СТАТУС-3 (10 посещений):</span>
+            <span className="font-bold text-white">{Math.min(10, bathsCount)} / 10</span>
+          </div>
+          <div className="w-full h-2 rounded-full bg-black/60 overflow-hidden border border-white/5">
+            <div
+              className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] transition-all duration-500"
+              style={{ width: `${Math.min(100, (bathsCount / 10) * 100)}%` }}
+            />
+          </div>
+        </div>
+      </div>
+
+      {/* 3. ШЕРИНГ КОНТАКТОВ (QR-код и кнопка Поделиться) */}
+      <div className="p-5 rounded-3xl bg-[#181B20] border border-[#D4AF37]/35 space-y-4 shadow-xl">
+        <div className="flex items-center gap-2">
+          <QrCode className="w-5 h-5 text-[#D4AF37]" />
+          <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+            📲 ШЕРИНГ КОНТАКТОВ
+          </h3>
+        </div>
+
+        <div className="flex items-center gap-4 bg-black/50 p-3.5 rounded-2xl border border-white/5">
+          {/* Dynamic QR Code */}
+          <div className="w-24 h-24 bg-white rounded-2xl p-1.5 shrink-0 flex items-center justify-center shadow-md">
+            <img
+              src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`https://t.me/${botUsername}?start=card_${user.id}`)}`}
+              alt="QR Code Визитка"
+              className="w-full h-full object-contain"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-white flex items-center gap-1">
+              <span>📥 Сканируй для мгновенной связи</span>
+            </div>
+            <p className="text-[11px] text-neutral-300 leading-relaxed">
+              Покажите QR собеседнику для быстрого сохранения контакта или отправьте визитку
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={handleShareResidentCard}
+          className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-[#D4AF37]/20 hover:opacity-95 active:scale-[0.99] cursor-pointer"
+        >
+          {copiedCard ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4 fill-current" />}
+          <span>{copiedCard ? 'Визитка скопирована в буфер!' : '🔗 ПОДЕЛИТЬСЯ ВИЗИТКОЙ'}</span>
+        </button>
       </div>
 
       {/* 2. Referral Program Section (Пункт 2) */}

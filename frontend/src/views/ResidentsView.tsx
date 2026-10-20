@@ -2,11 +2,13 @@ import React, { useState, useEffect } from 'react';
 import { User } from '../types';
 import { api } from '../services/api';
 import { Search, Send, Flame, Sparkles, Trophy, Award, MessageCircle, X } from 'lucide-react';
+import { ResidentCardModal } from '../components/ResidentCardModal';
 
 export const ResidentsView: React.FC = () => {
   const [residents, setResidents] = useState<User[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
+  const [selectedResident, setSelectedResident] = useState<User | null>(null);
 
   const loadResidents = async (query?: string) => {
     try {
@@ -81,7 +83,8 @@ export const ResidentsView: React.FC = () => {
             return (
               <div
                 key={res.id}
-                className="p-4 rounded-2xl bg-gradient-to-b from-[#181B20] to-[#121417] border border-white/10 hover:border-[#D4AF37]/40 transition-all shadow-lg space-y-3"
+                onClick={() => setSelectedResident(res)}
+                className="p-4 rounded-2xl bg-gradient-to-b from-[#181B20] to-[#121417] border border-white/10 hover:border-[#D4AF37]/50 transition-all shadow-lg space-y-3 cursor-pointer"
               >
                 {/* Top: Avatar, Name, Statuses */}
                 <div className="flex items-start justify-between gap-3">
@@ -176,6 +179,13 @@ export const ResidentsView: React.FC = () => {
             Сбросить поиск
           </button>
         </div>
+      )}
+
+      {selectedResident && (
+        <ResidentCardModal
+          resident={selectedResident}
+          onClose={() => setSelectedResident(null)}
+        />
       )}
     </div>
   );

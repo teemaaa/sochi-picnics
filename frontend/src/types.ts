@@ -16,6 +16,7 @@ export interface User {
   status_3: number | boolean;
   attendance_streak: number;
   total_attended_baths: number;
+  has_paid_visit?: number;
   onboarding_completed: number;
   role: 'user' | 'admin';
   created_at?: string;
@@ -62,6 +63,8 @@ export interface PicnicEvent {
     last_name?: string;
     avatar_url: string | null;
     niche: string | null;
+    next_event_date?: string | null;
+    next_event_title?: string | null;
   } | null;
 }
 
@@ -98,4 +101,33 @@ export interface BonusTransaction {
   reason: string;
   type: string;
   created_at: string;
+}
+
+export interface InviteeStat {
+  id: number;
+  full_name: string;
+  username: string | null;
+  avatar_url: string | null;
+  created_at: string;
+  onboarding_completed: number;
+  has_paid_visit: number;
+  has_paid: boolean;
+  confirmed_bookings_count: number;
+}
+
+export interface InviterStat {
+  id: number;
+  full_name: string;
+  username: string | null;
+  avatar_url: string | null;
+  bonus_balance: number;
+  contact: string | null;
+  invitees_count: number;
+  invitees: InviteeStat[];
+}
+
+export interface ReferralStatsResponse {
+  total_invites: number;
+  paying_referrals: number;
+  inviters: InviterStat[];
 }

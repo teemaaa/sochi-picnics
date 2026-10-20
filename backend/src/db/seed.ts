@@ -321,8 +321,79 @@ export function seedData() {
     'pending_verification'
   );
 
-  console.log('✅ Sochi Picnics clean production database seeded successfully!');
+  console.log('✅ Sochi Picnics seed data function ready');
 }
 
-seedData();
+export function seedEventsOnly() {
+  initDatabase();
+  const eventsCount = db.prepare('SELECT count(*) as count FROM events WHERE is_archived = 0').get() as any;
+  if (eventsCount && eventsCount.count > 0) {
+    return;
+  }
+
+  console.log('🌱 Seeding 4 clean upcoming picnic dates for production...');
+  const insertEvent = db.prepare(`
+    INSERT INTO events (
+      title, date, time, location, description, capacity, price_rub,
+      sbp_phone, sbp_bank, sbp_recipient, is_archived, raffle_winner_id
+    ) VALUES (
+      @title, @date, @time, @location, @description, @capacity, @price_rub,
+      @sbp_phone, @sbp_bank, @sbp_recipient, 0, NULL
+    )
+  `);
+
+  insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-10-22',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, банный комплекс «Горная Вершина»',
+    description: 'Камерный банный выезд для предпринимателей и экспертов. Авторское коллективное парение с пихтовыми и дубовыми вениками, травяной горный чай с сочинским каштановым медом, глубокий нетворкинг и розыгрыш бесплатной проходки на следующую баню!',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-10-29',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, вилла с дровяной парной и купелью',
+    description: 'Камерный вечер: 5 часов релакса, нетворкинга без галстуков и обсуждения масштабных идей в теплой клубной атмосфере.',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-11-05',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, банный комплекс «Горная Вершина»',
+    description: 'Ноябрьская баня у камина с панорамным видом на заснеженные пики. Сибирский банный чан на травах и розыгрыш проходки.',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  insertEvent.run({
+    title: 'Банный Пикник в Красной Поляне',
+    date: '2026-11-12',
+    time: '18:00 - 23:00',
+    location: 'Красная Поляна, банный комплекс «Горная Вершина»',
+    description: 'Клубный четверг: горячий пар, купель из горного ручья и открытый микрофон для взаимных запросов резидентов.',
+    capacity: 15,
+    price_rub: 5000,
+    sbp_phone: '+7 (928) 445-88-22',
+    sbp_bank: 'Т-Банк / Сбербанк',
+    sbp_recipient: 'Олег К.'
+  });
+
+  console.log('✅ 4 upcoming picnic dates seeded successfully with 0 bookings.');
+}
 

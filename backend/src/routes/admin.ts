@@ -73,11 +73,12 @@ adminRouter.post('/bookings/:id/approve', async (req, res) => {
 
   db.prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?").run(bookingId);
 
-  // Update user's attended count & streak
+  // Update user's attended count & streak & mark has_paid_visit = 1
   db.prepare(`
     UPDATE users 
     SET total_attended_baths = total_attended_baths + 1,
-        attendance_streak = attendance_streak + 1
+        attendance_streak = attendance_streak + 1,
+        has_paid_visit = 1
     WHERE id = ?
   `).run(booking.u_id);
 
@@ -229,13 +230,9 @@ adminRouter.post('/events/:id/raffle', async (req, res) => {
     WHERE b.event_id = ? AND b.status = 'confirmed'
   `).all(eventId) as any[];
 
-  if (!attendees || attendees.length === 0) {
-    return res.status(400).json({ error: 'Нет подтвержденных участников для розыгрыша проходки' });
+  if (!attendees || attendees.length < 2) {
+    return res.status(400).json({ error: 'Для проведения розыгрыша нужно минимум 2 подтвержденных участника' });
   }
-
-  // Crypto-secure random index
-  const winnerIndex = crypto.randomInt(0, attendees.length);
-  const winner = attendees[winnerIndex];
 
   // Find the NEXT upcoming picnic event
   const nextEvent = db.prepare(`
@@ -244,6 +241,20 @@ adminRouter.post('/events/:id/raffle', async (req, res) => {
     ORDER BY date ASC 
     LIMIT 1
   `).get(currentEvent.date) as any;
+
+  // Support clean re-raffle: if this event already had a raffle winner,
+  // remove the previously awarded free ticket for the next event
+  const previousWinnerId = currentEvent.raffle_winner_id;
+  if (previousWinnerId && nextEvent) {
+    db.prepare(`
+      DELETE FROM bookings 
+      WHERE event_id = ? AND user_id = ? AND payment_method = 'raffle_winner'
+    `).run(nextEvent.id, previousWinnerId);
+  }
+
+  // Crypto-secure random index among current attendees
+  const winnerIndex = crypto.randomInt(0, attendees.length);
+  const winner = attendees[winnerIndex];
 
   // Save winner on current event
   db.prepare('UPDATE events SET raffle_winner_id = ? WHERE id = ?').run(winner.id, eventId);
@@ -284,7 +295,7 @@ adminRouter.post('/events/:id/raffle', async (req, res) => {
 adminRouter.get('/users', (_req, res) => {
   const users = db.prepare(`
     SELECT id, telegram_id, username, first_name, last_name, full_name, niche, contact,
-           bonus_balance, status_1, status_2, status_3, attendance_streak, total_attended_baths, role
+           bonus_balance, status_1, status_2, status_3, attendance_streak, total_attended_baths, has_paid_visit, role
     FROM users 
     ORDER BY role DESC, id ASC
   `).all();
@@ -306,4 +317,50 @@ adminRouter.post('/users/:id/adjust-bonus', (req, res) => {
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   return res.json({ success: true, user });
+});
+
+/**
+ * 7. Referral Analytics & Tracking Stats
+ */
+adminRouter.get('/referrals-stats', (_req, res) => {
+  const totalInvites = (db.prepare('SELECT count(*) as count FROM users WHERE referred_by_id IS NOT NULL').get() as any)?.count || 0;
+
+  const payingReferrals = (db.prepare(`
+    SELECT count(DISTINCT u.id) as count 
+    FROM users u
+    JOIN bookings b ON b.user_id = u.id
+    WHERE u.referred_by_id IS NOT NULL AND b.status = 'confirmed' AND b.payment_method != 'raffle_winner'
+  `).get() as any)?.count || 0;
+
+  // Inviters list with invite counts
+  const inviters = db.prepare(`
+    SELECT u.id, u.full_name, u.username, u.avatar_url, u.bonus_balance, u.contact,
+           COUNT(ref.id) as invitees_count
+    FROM users u
+    JOIN users ref ON ref.referred_by_id = u.id
+    GROUP BY u.id
+    ORDER BY invitees_count DESC, u.bonus_balance DESC
+  `).all() as any[];
+
+  // Attach detailed invitees to each inviter
+  for (const inviter of inviters) {
+    const invitees = db.prepare(`
+      SELECT r.id, r.full_name, r.username, r.avatar_url, r.created_at, r.onboarding_completed, r.has_paid_visit,
+             (SELECT count(*) FROM bookings WHERE user_id = r.id AND status = 'confirmed' AND payment_method != 'raffle_winner') as confirmed_bookings_count
+      FROM users r
+      WHERE r.referred_by_id = ?
+      ORDER BY r.created_at DESC
+    `).all(inviter.id) as any[];
+
+    inviter.invitees = invitees.map(i => ({
+      ...i,
+      has_paid: i.has_paid_visit === 1 || i.confirmed_bookings_count > 0
+    }));
+  }
+
+  return res.json({
+    total_invites: totalInvites,
+    paying_referrals: payingReferrals,
+    inviters
+  });
 });
