@@ -23,7 +23,9 @@ export const WebAuthModal: React.FC<Props> = ({ botUsername, onAuthenticated }) 
     try {
       setLoading(true);
       setError(null);
-      const res = await api.webLogin(contact.trim());
+      const savedRef = sessionStorage.getItem('picnics_referrer_id') || localStorage.getItem('picnics_referrer_id');
+      const referrerId = savedRef && /^\d+$/.test(savedRef) ? Number(savedRef) : undefined;
+      const res = await api.webLogin(contact.trim(), referrerId);
       if (res.user) {
         localStorage.setItem('picnics_user', JSON.stringify(res.user));
         localStorage.setItem('user_telegram_id', res.user.telegram_id);
@@ -36,7 +38,10 @@ export const WebAuthModal: React.FC<Props> = ({ botUsername, onAuthenticated }) 
     }
   };
 
-  const tgBotLink = `https://t.me/${botUsername || 'PicnicSochi_bot'}`;
+  const savedRef = typeof window !== 'undefined' ? (sessionStorage.getItem('picnics_referrer_id') || localStorage.getItem('picnics_referrer_id')) : null;
+  const tgBotLink = savedRef 
+    ? `https://t.me/${botUsername || 'Pikniki_Sochi_bot'}?start=ref_${savedRef}`
+    : `https://t.me/${botUsername || 'Pikniki_Sochi_bot'}`;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-4 backdrop-blur-md">
@@ -50,7 +55,7 @@ export const WebAuthModal: React.FC<Props> = ({ botUsername, onAuthenticated }) 
           ПИКНИКИ СОЧИ
         </h1>
         <p className="text-xs text-neutral-400 mt-1.5 mb-6">
-          Закрытый клуб банного нетворкинга для предпринимателей и экспертов в Красной Поляне
+          Сообщество предпринимателей и активных людей Сочи
         </p>
 
         {/* Primary Option: Open via Telegram */}

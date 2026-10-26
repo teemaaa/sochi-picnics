@@ -1,19 +1,76 @@
-import React from 'react';
-import { User } from '../types';
-import { Trophy, Flame, Award, Send, X, Briefcase, HelpCircle, Gift } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { User, UserFolder } from '../types';
+import { api } from '../services/api';
+import { Trophy, Flame, Award, Send, X, HelpCircle, Gift, Mic, FolderPlus, Check, Edit3 } from 'lucide-react';
 
 interface ResidentCardModalProps {
   resident: User;
+  currentUser?: User | null;
   onClose: () => void;
 }
 
-export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, onClose }) => {
+export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, currentUser, onClose }) => {
   const cleanUsername = (resident.username || '').replace(/^@/, '');
   const tgLink = cleanUsername 
     ? `https://t.me/${cleanUsername}` 
     : resident.contact && resident.contact.startsWith('@') 
       ? `https://t.me/${resident.contact.replace('@', '')}` 
       : null;
+
+  // Folder & Note state
+  const [folders, setFolders] = useState<UserFolder[]>([]);
+  const [memberFolderIds, setMemberFolderIds] = useState<number[]>([]);
+  const [note, setNote] = useState('');
+  const [isEditingNote, setIsEditingNote] = useState(false);
+  const [noteSaving, setNoteSaving] = useState(false);
+
+  useEffect(() => {
+    if (!currentUser || currentUser.id === resident.id) return;
+    // Load folders & note
+    const loadUserData = async () => {
+      try {
+        const [fRes, mRes] = await Promise.all([
+          api.getFolders(currentUser.id),
+          api.getUserMemberships(currentUser.id, resident.id)
+        ]);
+        setFolders(fRes.folders || []);
+        setMemberFolderIds(mRes.folder_ids || []);
+        setNote(mRes.note || '');
+      } catch (e) {
+        console.error('Error loading CRM data for resident:', e);
+      }
+    };
+    loadUserData();
+  }, [currentUser, resident.id]);
+
+  const toggleFolder = async (folderId: number) => {
+    if (!currentUser) return;
+    const exists = memberFolderIds.includes(folderId);
+    try {
+      if (exists) {
+        await api.removeFolderMember(folderId, resident.id);
+        setMemberFolderIds(prev => prev.filter(id => id !== folderId));
+      } else {
+        await api.addFolderMember(folderId, resident.id);
+        setMemberFolderIds(prev => [...prev, folderId]);
+      }
+    } catch (e) {
+      console.error('Error toggling folder member:', e);
+    }
+  };
+
+  const handleSaveNote = async () => {
+    if (!currentUser) return;
+    try {
+      setNoteSaving(true);
+      await api.setUserNote(currentUser.id, resident.id, note);
+      setIsEditingNote(false);
+    } catch (e) {
+      console.error('Error saving note:', e);
+    } finally {
+      setNoteSaving(false);
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in">
@@ -32,7 +89,7 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
         {/* Header Gold Mini Badge */}
         <div className="text-[10px] font-black tracking-widest uppercase text-[#D4AF37] flex items-center gap-1.5">
           <span>💎</span>
-          <span>SOCHI PICNICS RESIDENCE • № {String(resident.id).padStart(4, '0')}</span>
+          <span>SOCHI PIKNIKI RESIDENCE • № {String(resident.id).padStart(4, '0')}</span>
         </div>
 
         {/* Avatar & Name */}
@@ -58,7 +115,7 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
         </div>
 
         {/* Status Badges */}
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-1.5">
           {resident.status_3 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-[#D4AF37] text-black shadow-md flex items-center gap-1">
               <Trophy className="w-3 h-3 fill-black" />
@@ -79,6 +136,25 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
               Гость клуба
             </span>
           )}
+
+          {Boolean(resident.in_discipline_game) ? (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-blue-500/20 text-blue-400 border border-blue-500/40 shadow-sm flex items-center gap-1">
+              ⚡ В игре: Бог Дисциплины
+            </span>
+          ) : null}
+
+          {Boolean(resident.ready_for_podcast) ? (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 shadow-sm flex items-center gap-1">
+              <Mic className="w-3 h-3" />
+              🎙 Подкаст / Интервью
+            </span>
+          ) : null}
+
+          {Boolean(resident.has_car || resident.car_status === 'driver') ? (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 shadow-sm flex items-center gap-1">
+              🚗 На авто{resident.car_details ? `: ${resident.car_details}` : ''}
+            </span>
+          ) : null}
         </div>
 
         {/* Requests & Offers */}
@@ -107,6 +183,89 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
             </div>
           )}
         </div>
+
+        {/* CRM Personal Folders & Notes for Current User (Task #99 Part 2) */}
+        {currentUser && currentUser.id !== resident.id && (
+          <div className="p-3 rounded-2xl bg-[#0D0F12] border border-[#D4AF37]/30 space-y-2.5 text-xs">
+            <div className="flex items-center justify-between">
+              <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider flex items-center gap-1">
+                <FolderPlus className="w-3.5 h-3.5" />
+                Мои CRM-папки:
+              </span>
+            </div>
+
+            {/* Folder tags to toggle */}
+            <div className="flex flex-wrap gap-1.5">
+              {folders.map(f => {
+                const inFolder = memberFolderIds.includes(f.id);
+                return (
+                  <button
+                    key={f.id}
+                    onClick={() => toggleFolder(f.id)}
+                    className={`px-2.5 py-1 rounded-lg text-[10px] font-bold flex items-center gap-1 transition-all cursor-pointer ${
+                      inFolder
+                        ? 'bg-amber-400/20 text-amber-300 border border-amber-400/50'
+                        : 'bg-white/5 text-neutral-400 border border-white/10 hover:text-white'
+                    }`}
+                  >
+                    {inFolder && <Check className="w-3 h-3 text-amber-300" />}
+                    <span>{f.name}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            {/* Personal Note */}
+            <div className="pt-1 border-t border-white/5 space-y-1.5">
+              <div className="flex items-center justify-between text-[10px] text-neutral-400 font-bold uppercase">
+                <span>Моя заметка о резиденте:</span>
+                {!isEditingNote && (
+                  <button 
+                    onClick={() => setIsEditingNote(true)} 
+                    className="text-[#D4AF37] hover:underline flex items-center gap-0.5 cursor-pointer"
+                  >
+                    <Edit3 className="w-3 h-3" />
+                    <span>{note ? 'Изменить' : 'Добавить'}</span>
+                  </button>
+                )}
+              </div>
+              {isEditingNote ? (
+                <div className="space-y-1.5">
+                  <textarea
+                    value={note}
+                    onChange={e => setNote(e.target.value)}
+                    placeholder="Например: Договорились о встрече в четверг по инвестициям..."
+                    rows={2}
+                    className="w-full bg-black/60 border border-white/10 rounded-xl p-2 text-xs text-white focus:outline-none focus:border-[#D4AF37]"
+                  />
+                  <div className="flex justify-end gap-1.5">
+                    <button
+                      onClick={() => setIsEditingNote(false)}
+                      className="px-2.5 py-1 rounded-lg bg-white/5 text-neutral-400 text-[10px]"
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      onClick={handleSaveNote}
+                      disabled={noteSaving}
+                      className="px-3 py-1 rounded-lg bg-[#D4AF37] text-black font-bold text-[10px]"
+                    >
+                      {noteSaving ? 'Сохранение...' : 'Сохранить'}
+                    </button>
+                  </div>
+                </div>
+              ) : note ? (
+                <p className="text-neutral-200 text-xs italic bg-black/40 p-2 rounded-xl border border-white/5">
+                  "{note}"
+                </p>
+              ) : (
+                <p className="text-neutral-500 text-[11px] italic">
+                  Заметок пока нет. Нажмите «Добавить», чтобы записать договоренности.
+                </p>
+              )}
+            </div>
+          </div>
+        )}
 
         {/* CTA: Telegram Message Button */}
         {tgLink ? (

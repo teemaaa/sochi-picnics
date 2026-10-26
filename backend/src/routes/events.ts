@@ -22,7 +22,7 @@ eventsRouter.get('/upcoming', (req, res) => {
       SELECT b.id as booking_id, b.status, b.payment_method,
              u.id as user_id, u.first_name, u.last_name, u.full_name,
              u.avatar_url, u.niche, u.status_1, u.status_2, u.status_3,
-             u.username, u.contact
+             u.username, u.contact, u.has_car, u.car_status, u.car_details, u.in_discipline_game, u.ready_for_podcast
       FROM bookings b
       JOIN users u ON b.user_id = u.id
       WHERE b.event_id = ? AND b.status = 'confirmed'
@@ -30,7 +30,7 @@ eventsRouter.get('/upcoming', (req, res) => {
     `).all(event.id) as any[];
 
     const confirmedCount = confirmedBookings.length;
-    const capacity = event.capacity || 15;
+    const capacity = event.capacity || 55;
     const seatsAvailable = Math.max(0, capacity - confirmedCount);
 
     // User's booking status for this date
@@ -72,11 +72,22 @@ eventsRouter.get('/upcoming', (req, res) => {
 
     return {
       ...event,
+      location: event.location || 'Хоста, СНТ Рассвет, ул.Центральная, д.8А',
+      capacity,
+      display_capacity: 40,
       confirmed_count: confirmedCount,
       seats_available: seatsAvailable,
       user_booking_status: userBookingStatus,
       is_user_booked: userBookingStatus === 'confirmed',
-      attendees: confirmedBookings,
+      attendees: confirmedBookings.map(b => ({
+        ...b,
+        in_discipline_game: Boolean(b.in_discipline_game),
+        has_car: Boolean(b.has_car),
+        ready_for_podcast: Boolean(b.ready_for_podcast),
+        status_1: Boolean(b.status_1),
+        status_2: Boolean(b.status_2),
+        status_3: Boolean(b.status_3)
+      })),
       raffle_winner: raffleWinner
     };
   });
@@ -99,7 +110,7 @@ eventsRouter.get('/:id', (req, res) => {
     SELECT b.id as booking_id, b.status, b.payment_method,
            u.id as user_id, u.first_name, u.last_name, u.full_name,
            u.avatar_url, u.niche, u.status_1, u.status_2, u.status_3,
-           u.username, u.contact
+           u.username, u.contact, u.has_car, u.car_status, u.car_details, u.in_discipline_game
     FROM bookings b
     JOIN users u ON b.user_id = u.id
     WHERE b.event_id = ? AND b.status = 'confirmed'

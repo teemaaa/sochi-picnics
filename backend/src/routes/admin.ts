@@ -295,6 +295,7 @@ adminRouter.post('/events/:id/raffle', async (req, res) => {
 adminRouter.get('/users', (_req, res) => {
   const users = db.prepare(`
     SELECT id, telegram_id, username, first_name, last_name, full_name, niche, contact,
+           has_car, car_status, car_details, in_discipline_game,
            bonus_balance, status_1, status_2, status_3, attendance_streak, total_attended_baths, has_paid_visit, role
     FROM users 
     ORDER BY role DESC, id ASC
@@ -317,6 +318,46 @@ adminRouter.post('/users/:id/adjust-bonus', (req, res) => {
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   return res.json({ success: true, user });
+});
+
+adminRouter.post('/users/:id/toggle-discipline-game', (req, res) => {
+  const userId = Number(req.params.id);
+  const user = db.prepare('SELECT in_discipline_game FROM users WHERE id = ?').get(userId) as any;
+  if (!user) return res.status(404).json({ error: 'Пользователь не найден' });
+
+  const newVal = user.in_discipline_game ? 0 : 1;
+  db.prepare('UPDATE users SET in_discipline_game = ? WHERE id = ?').run(newVal, userId);
+  return res.json({ success: true, in_discipline_game: newVal });
+});
+
+adminRouter.delete('/users/:id', (req, res) => {
+  const userId = Number(req.params.id);
+  const target = db.prepare('SELECT id, full_name, role FROM users WHERE id = ?').get(userId) as any;
+  if (!target) return res.status(404).json({ error: 'Пользователь не найден' });
+  if (target.role === 'admin') {
+    return res.status(400).json({ error: 'Нельзя удалить учетную запись администратора' });
+  }
+
+  db.prepare('DELETE FROM bookings WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM reviews WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM photos WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM bonus_transactions WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM folder_members WHERE user_id = ?').run(userId);
+  db.prepare('DELETE FROM user_notes WHERE author_id = ? OR target_user_id = ?').run(userId, userId);
+  db.prepare('UPDATE users SET referred_by_id = NULL WHERE referred_by_id = ?').run(userId);
+  db.prepare('DELETE FROM users WHERE id = ?').run(userId);
+
+  return res.json({ success: true, message: `Пользователь ${target.full_name} успешно удален` });
+});
+
+adminRouter.post('/sync-discipline-game', async (_req, res) => {
+  try {
+    const { syncAllResidentsDisciplineGameStatus } = await import('../services/disciplineGameService.js');
+    await syncAllResidentsDisciplineGameStatus();
+    return res.json({ success: true, message: 'Статус участия в игре «Бог Дисциплины» синхронизирован' });
+  } catch (err: any) {
+    return res.status(500).json({ error: err.message });
+  }
 });
 
 /**
@@ -363,4 +404,119 @@ adminRouter.get('/referrals-stats', (_req, res) => {
     paying_referrals: payingReferrals,
     inviters
   });
+});
+
+/**
+ * 8. Pending Bookings Count for Header Badge
+ */
+adminRouter.get('/pending-count', (_req, res) => {
+  const result = db.prepare(`
+    SELECT count(*) as count FROM bookings WHERE status = 'pending_verification'
+  `).get() as any;
+  return res.json({ count: result?.count || 0 });
+});
+
+/**
+ * 9. Advanced Broadcast Builder (Photo/Video + Formatted Text + Audience Filters)
+ */
+adminRouter.post('/broadcast', async (req, res) => {
+  const { audience, eventId, folderId, text, mediaBase64, mediaType } = req.body;
+
+  if (!text || typeof text !== 'string' || text.trim().length < 2) {
+    return res.status(400).json({ error: 'Текст рассылки обязателен (от 2 символов)' });
+  }
+
+  let tgIds: string[] = [];
+
+  switch (audience) {
+    case 'attended': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL AND total_attended_baths >= 1
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'not_attended': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL AND (total_attended_baths = 0 OR total_attended_baths IS NULL)
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'date': {
+      if (!eventId) return res.status(400).json({ error: 'Выберите дату пикника для рассылки' });
+      const rows = db.prepare(`
+        SELECT DISTINCT u.telegram_id 
+        FROM bookings b 
+        JOIN users u ON b.user_id = u.id 
+        WHERE b.event_id = ? AND b.status = 'confirmed' AND u.telegram_id IS NOT NULL
+      `).all(eventId) as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'folder': {
+      if (!folderId) return res.status(400).json({ error: 'Выберите папку для рассылки' });
+      const rows = db.prepare(`
+        SELECT DISTINCT u.telegram_id 
+        FROM folder_members fm 
+        JOIN users u ON fm.user_id = u.id 
+        WHERE fm.folder_id = ? AND u.telegram_id IS NOT NULL
+      `).all(folderId) as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'drivers': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL AND (has_car = 1 OR car_status = 'driver')
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'podcast': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL AND ready_for_podcast = 1
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'all':
+    default: {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+  }
+
+  // Deduplicate telegram IDs
+  tgIds = Array.from(new Set(tgIds.filter(Boolean)));
+
+  if (tgIds.length === 0) {
+    return res.status(400).json({ error: 'По выбранному фильтру не найдено пользователей с Telegram' });
+  }
+
+  let mediaBuffer: Buffer | undefined = undefined;
+  if (mediaBase64 && typeof mediaBase64 === 'string') {
+    try {
+      const matches = mediaBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
+      if (matches && matches.length === 3) {
+        mediaBuffer = Buffer.from(matches[2], 'base64');
+      } else {
+        mediaBuffer = Buffer.from(mediaBase64, 'base64');
+      }
+    } catch (e) {
+      console.error('Error decoding media buffer for broadcast:', e);
+    }
+  }
+
+  const { broadcastToRecipients } = await import('../services/botService.js');
+  const report = await broadcastToRecipients(
+    tgIds,
+    text.trim(),
+    mediaBuffer,
+    mediaType === 'video' ? 'video' : mediaType === 'photo' ? 'photo' : undefined
+  );
+
+  return res.json({ success: true, report });
 });

@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
-import { User, ReferralItem, BonusTransaction } from '../types';
+import { User, ReferralItem, BonusTransaction, PhotoItem } from '../types';
 import { api } from '../services/api';
 import {
-  Trophy, Flame, Award, Gift, Copy, Check, Share2, Users,
-  Edit3, ShieldCheck, Calendar, ArrowRight, Sparkles, QrCode, Settings
+  Flame, Gift, Copy, Check, Share2, Users,
+  Edit3, Sparkles, QrCode, Settings, AlertCircle,
+  Video, Send, Image as ImageIcon, Plus, Trash2, X, Bell
 } from 'lucide-react';
 
 interface Props {
@@ -14,33 +15,90 @@ interface Props {
 export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   const [referrals, setReferrals] = useState<ReferralItem[]>([]);
   const [transactions, setTransactions] = useState<BonusTransaction[]>([]);
+  const [myPhotos, setMyPhotos] = useState<PhotoItem[]>([]);
   const [tgLink, setTgLink] = useState('');
   const [webLink, setWebLink] = useState('');
-  const [botUsername, setBotUsername] = useState('PicnicSochi_bot');
+  const [botUsername, setBotUsername] = useState('Pikniki_Sochi_bot');
   const [copiedTg, setCopiedTg] = useState(false);
   const [copiedWeb, setCopiedWeb] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
+  const [copiedMainShare, setCopiedMainShare] = useState(false);
+
+  // Notifications toggle state
+  const [notificationsEnabled, setNotificationsEnabled] = useState(user.notifications_enabled !== 0 && user.notifications_enabled !== false);
+  const [notifUpdating, setNotifUpdating] = useState(false);
+
+  // Video send state
+  const [sendingVideo, setSendingVideo] = useState(false);
+  const [videoSuccess, setVideoSuccess] = useState<string | null>(null);
+
+  // Referral Broadcast Modal State
+  const [showRefBroadcast, setShowRefBroadcast] = useState(false);
+  const [refBroadcastText, setRefBroadcastText] = useState('');
+  const [refBroadcastSending, setRefBroadcastSending] = useState(false);
+  const [refBroadcastReport, setRefBroadcastReport] = useState<string | null>(null);
+
+  // Photo Upload Modal State
+  const [showPhotoModal, setShowPhotoModal] = useState(false);
+  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoCaption, setPhotoCaption] = useState('');
+  const [photoIsPublic, setPhotoIsPublic] = useState(true);
+  const [photoSubmitting, setPhotoSubmitting] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [fullscreenPhoto, setFullscreenPhoto] = useState<string | null>(null);
 
   // Edit questionnaire modal
   const [showEdit, setShowEdit] = useState(false);
-  const [editFirst, setEditFirst] = useState(user.first_name || '');
-  const [editLast, setEditLast] = useState(user.last_name || '');
+  const [editFirst, setEditFirst] = useState(user.first_name || user.full_name?.split(' ')[0] || '');
+  const [editLast, setEditLast] = useState(user.last_name || user.full_name?.split(' ').slice(1).join(' ') || '');
   const [editNiche, setEditNiche] = useState(user.niche || '');
   const [editRequests, setEditRequests] = useState(user.requests || '');
   const [editOffers, setEditOffers] = useState(user.offers || '');
-  const [editContact, setEditContact] = useState(user.contact || '');
+  const [editContact, setEditContact] = useState(user.contact || (user.username ? `@${user.username}` : ''));
+  const [editCarStatus, setEditCarStatus] = useState<'driver' | 'passenger' | 'none'>(
+    user.car_status || (user.has_car ? 'driver' : 'none')
+  );
+  const [editCarDetails, setEditCarDetails] = useState(user.car_details || '');
+  const [editReadyForPodcast, setEditReadyForPodcast] = useState<boolean>(Boolean(user.ready_for_podcast));
+  const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  const NICHE_CHIPS = ['IT', 'Маркетинг', 'Инвестиции', 'Недвижимость', 'Селлер / E-com', 'Строительство', 'Услуги / Эксперт'];
+
+  const isEditFirstValid = editFirst.trim().length >= 2;
+  const isEditLastValid = editLast.trim().length >= 2;
+  const isEditNicheValid = editNiche.trim().length >= 2;
+  const isEditRequestsValid = editRequests.trim().length >= 5;
+  const isEditOffersValid = editOffers.trim().length >= 5;
+  const isEditContactValid = editContact.trim().length >= 3;
+
+  const isEditFormValid =
+    isEditFirstValid &&
+    isEditLastValid &&
+    isEditNicheValid &&
+    isEditRequestsValid &&
+    isEditOffersValid &&
+    isEditContactValid;
 
   const loadProfile = async () => {
     try {
-      const res = await api.getProfile(user.id);
+      const [res, photRes] = await Promise.all([
+        api.getProfile(user.id),
+        api.getMyPhotos(user.id).catch(() => ({ photos: [] }))
+      ]);
+
       if (res.user) {
         onUserUpdated(res.user);
+        setNotificationsEnabled(res.user.notifications_enabled !== 0 && res.user.notifications_enabled !== false);
       }
       setReferrals(res.referrals || []);
       setTransactions(res.transactions || []);
-      setTgLink(res.referralLinks?.telegram || '');
-      setWebLink(res.referralLinks?.web || '');
+      setMyPhotos(photRes.photos || []);
+
+      const bot = user.botUsername || 'Pikniki_Sochi_bot';
+      setBotUsername(bot);
+      setTgLink(`https://t.me/${bot}?start=ref_${user.id}`);
+      setWebLink(`https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`);
     } catch (err) {
       console.error('Failed to load profile:', err);
     }
@@ -62,10 +120,8 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   };
 
   const handleShareTelegram = () => {
-    const text = encodeURIComponent(
-      `🌲 Привет! Приглашаю тебя в клуб «Пикники Сочи» — камерное сообщество предпринимателей и банные выезды в Красной Поляне!\n\nПрисоединяйся по моей ссылке:`
-    );
-    const url = `https://t.me/share/url?url=${encodeURIComponent(tgLink)}&text=${text}`;
+    const fullText = `Сообщество предпринимателей и активных людей Сочи.\n\nКаждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг\n\n🤝 40 человек\n💰 990 руб/чел\n\n❤️ ПРИСОЕДИНЯЙТЕСЬ ${tgLink}`;
+    const url = `https://t.me/share/url?text=${encodeURIComponent(fullText)}`;
     if ((window as any).Telegram?.WebApp?.openTelegramLink) {
       (window as any).Telegram.WebApp.openTelegramLink(url);
     } else {
@@ -73,239 +129,357 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
     }
   };
 
+  // Task #100: Unified Golden "ПОДЕЛИТЬСЯ" Button
+  const handleMainShare = () => {
+    const residentName = user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'Резидент клуба';
+    const residentNiche = user.niche || 'Бизнес & IT';
+
+    const fullMessage =
+`Сообщество предпринимателей и активных людей Сочи.
+
+Каждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг
+
+🤝 40 человек
+💰 990 руб/чел
+
+🌲 Резидент «Пикники Сочи»
+👤 ${residentName}
+💼 ${residentNiche}
+
+❤️ ПРИСОЕДИНЯЙТЕСЬ:
+📲 В Telegram: https://t.me/${botUsername}?start=ref_${user.id}
+🌐 В браузере: https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`;
+
+    const tgShareUrl = `https://t.me/share/url?text=${encodeURIComponent(fullMessage)}`;
+
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(tgShareUrl);
+    } else if (navigator.share) {
+      navigator.share({
+        title: 'Пикники Сочи — Клубный Нетворкинг',
+        text: fullMessage,
+      }).catch(() => {
+        navigator.clipboard.writeText(fullMessage);
+        setCopiedMainShare(true);
+        setTimeout(() => setCopiedMainShare(false), 2500);
+      });
+    } else {
+      navigator.clipboard.writeText(fullMessage);
+      setCopiedMainShare(true);
+      setTimeout(() => setCopiedMainShare(false), 2500);
+    }
+  };
+
+  // Task #98: Send promo video to user's Telegram
+  const handleSendPromoVideo = async () => {
+    try {
+      setSendingVideo(true);
+      setVideoSuccess(null);
+      const res = await api.sendPromoVideo(user.id);
+      if (res.success) {
+        setVideoSuccess('🎬 Промо-видео с вашей ссылкой отправлено вам в бот!');
+        setTimeout(() => setVideoSuccess(null), 4000);
+      }
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Не удалось отправить видео в бот');
+    } finally {
+      setSendingVideo(false);
+    }
+  };
+
+  // Task #97.3: Send broadcast to my invited referrals
+  const handleSendReferralBroadcast = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!refBroadcastText.trim()) return;
+    try {
+      setRefBroadcastSending(true);
+      setRefBroadcastReport(null);
+      const res = await api.sendReferralBroadcast(user.id, refBroadcastText.trim());
+      if (res.success) {
+        setRefBroadcastReport(`✅ Сообщение доставлено ${res.report.sent} из ${res.report.total} приглашенных!`);
+        setRefBroadcastText('');
+        setTimeout(() => {
+          setShowRefBroadcast(false);
+          setRefBroadcastReport(null);
+        }, 3000);
+      }
+    } catch (err: any) {
+      alert(err?.response?.data?.error || 'Ошибка рассылки');
+    } finally {
+      setRefBroadcastSending(false);
+    }
+  };
+
+  // Task #103: Toggle push notifications
+  const handleToggleNotifications = async () => {
+    try {
+      setNotifUpdating(true);
+      const nextVal = !notificationsEnabled;
+      setNotificationsEnabled(nextVal);
+      const res = await api.updateProfile({
+        userId: user.id,
+        notifications_enabled: nextVal ? 1 : 0
+      });
+      if (res.user) onUserUpdated(res.user);
+    } catch (err) {
+      console.error(err);
+      setNotificationsEnabled(!notificationsEnabled);
+    } finally {
+      setNotifUpdating(false);
+    }
+  };
+
+  // Task #99 (Part 3): Photo Upload
+  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (file.size > 15 * 1024 * 1024) {
+      setPhotoError('Размер фото не должен превышать 15 МБ');
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => setPhotoBase64(reader.result as string);
+    reader.readAsDataURL(file);
+  };
+
+  const handleUploadMyPhoto = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!photoBase64) {
+      setPhotoError('Выберите фотографию');
+      return;
+    }
+    try {
+      setPhotoSubmitting(true);
+      setPhotoError(null);
+      await api.uploadPhoto({
+        userId: user.id,
+        imageBase64: photoBase64,
+        caption: photoCaption.trim() || undefined,
+        is_public: photoIsPublic
+      });
+      setPhotoBase64(null);
+      setPhotoCaption('');
+      setShowPhotoModal(false);
+      loadProfile();
+    } catch (err: any) {
+      setPhotoError(err?.response?.data?.error || 'Ошибка загрузки фото');
+    } finally {
+      setPhotoSubmitting(false);
+    }
+  };
+
+  const handleDeleteMyPhoto = async (photoId: number) => {
+    if (!window.confirm('Удалить эту фотографию?')) return;
+    try {
+      await api.deletePhoto(photoId, user.id);
+      setMyPhotos(prev => prev.filter(p => p.id !== photoId));
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleShareMyPhoto = (photo: PhotoItem) => {
+    const botName = botUsername || 'Pikniki_Sochi_bot';
+    const refL = `https://t.me/${botName}?start=ref_${user.id}`;
+    const webL = `https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`;
+    const text =
+      `📸 Фото с банного пикника!\n\n` +
+      (photo.caption ? `«${photo.caption}»\n\n` : '') +
+      `🌲 Присоединяйтесь к нам в сообщество «Пикники Сочи»:\n` +
+      `📲 В Telegram: ${refL}\n` +
+      `🌐 В браузере: ${webL}`;
+
+    const tgUrl = `https://t.me/share/url?text=${encodeURIComponent(text)}`;
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
+    } else {
+      window.open(tgUrl, '_blank');
+    }
+  };
+
   const handleShareResidentCard = () => {
-    const cardUrl = `https://t.me/${botUsername}?start=card_${user.id}`;
-    const text = encodeURIComponent(
-      `🌲 Клубный Резидент «Пикники Сочи»\n` +
-      `👤 ${user.full_name}\n` +
-      `💼 ${user.niche || 'Бизнес & IT'}\n\n` +
-      `Визитка в клубе: ${cardUrl}`
-    );
-    const tgShareUrl = `https://t.me/share/url?url=${encodeURIComponent(cardUrl)}&text=${text}`;
+    const botName = botUsername || 'Pikniki_Sochi_bot';
+    const cardUrl = `https://t.me/${botName}?start=card_${user.id}`;
+    const residentName = user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'Резидент клуба';
+    const residentNiche = user.niche || 'Бизнес & IT';
+
+    const fullMessage =
+`Сообщество предпринимателей и активных людей Сочи.
+
+Каждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг
+
+🤝 40 человек
+💰 990 руб/чел
+
+🌲 Резидент «Пикники Сочи»
+👤 ${residentName}
+💼 ${residentNiche}
+
+❤️ ПРИСОЕДИНЯЙТЕСЬ ${cardUrl}`;
+
+    const tgShareUrl = `https://t.me/share/url?text=${encodeURIComponent(fullMessage)}`;
 
     if ((window as any).Telegram?.WebApp?.openTelegramLink) {
       (window as any).Telegram.WebApp.openTelegramLink(tgShareUrl);
     } else {
-      navigator.clipboard.writeText(cardUrl);
+      navigator.clipboard.writeText(fullMessage);
       setCopiedCard(true);
       setTimeout(() => setCopiedCard(false), 2500);
     }
   };
 
+  const openEditModal = () => {
+    setEditFirst(user.first_name || user.full_name?.split(' ')[0] || '');
+    setEditLast(user.last_name || user.full_name?.split(' ').slice(1).join(' ') || '');
+    setEditNiche(user.niche || '');
+    setEditRequests(user.requests || '');
+    setEditOffers(user.offers || '');
+    setEditContact(user.contact || (user.username ? `@${user.username}` : ''));
+    setEditCarStatus(user.car_status || (user.has_car ? 'driver' : 'none'));
+    setEditCarDetails(user.car_details || '');
+    setEditReadyForPodcast(Boolean(user.ready_for_podcast));
+    setEditError(null);
+    setShowEdit(true);
+  };
+
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!editNiche.trim()) {
+      setEditError('Укажите сферу деятельности (например: IT, Маркетинг)');
+      return;
+    }
+    if (!isEditFormValid) {
+      setEditError('Заполните все обязательные поля анкеты');
+      return;
+    }
     try {
       setSaving(true);
+      setEditError(null);
       const res = await api.updateProfile({
         userId: user.id,
-        first_name: editFirst,
-        last_name: editLast,
-        niche: editNiche,
-        requests: editRequests,
-        offers: editOffers,
-        contact: editContact
+        first_name: editFirst.trim(),
+        last_name: editLast.trim(),
+        niche: editNiche.trim(),
+        requests: editRequests.trim(),
+        offers: editOffers.trim(),
+        contact: editContact.trim(),
+        has_car: editCarStatus === 'driver',
+        car_status: editCarStatus,
+        car_details: editCarDetails.trim(),
+        ready_for_podcast: editReadyForPodcast ? 1 : 0
       });
       if (res.user) {
         onUserUpdated(res.user);
         setShowEdit(false);
       }
-    } catch (e) {
+    } catch (e: any) {
       console.error(e);
+      setEditError(e?.response?.data?.error || 'Ошибка сохранения анкеты');
     } finally {
       setSaving(false);
     }
   };
 
-  // Status Progress calculations
-  const bathsCount = user.total_attended_baths || 0;
-  const streakCount = user.attendance_streak || 0;
-  const bonusCount = user.bonus_balance || 0;
-
   return (
-    <div className="p-4 space-y-5 pb-24 animate-fade-in">
-      {/* 1. 3D Luxury Gold Club Card */}
+    <div className="p-4 space-y-4 pb-24 animate-fade-in">
+      {/* Шапка экрана */}
+      <div className="flex items-center justify-between px-1">
+        <div className="flex items-center gap-2">
+          <span className="text-lg">💎</span>
+          <h1 className="text-sm sm:text-base font-black uppercase text-white tracking-wider">
+            МОЙ КЛУБНЫЙ ПРОФИЛЬ
+          </h1>
+        </div>
+        <button
+          onClick={openEditModal}
+          className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#D4AF37]/20 to-[#AA7C11]/20 border border-[#D4AF37]/50 text-[#F3E5AB] text-xs font-bold hover:bg-[#D4AF37]/30 transition-all cursor-pointer flex items-center gap-1.5 shadow-sm active:scale-95"
+        >
+          <Settings className="w-3.5 h-3.5 text-[#D4AF37]" />
+          <span>⚙️ Анкета</span>
+        </button>
+      </div>
+
+      {/* Золотая Карта */}
       <div 
-        className="relative rounded-3xl p-5 select-none text-black shadow-2xl overflow-hidden cursor-default transition-all duration-300"
+        className="relative aspect-[1.58/1] w-full rounded-3xl p-5 select-none text-black shadow-2xl overflow-hidden cursor-default transition-all duration-300 flex flex-col justify-between"
         style={{
           background: 'linear-gradient(135deg, #BF953F 0%, #FCF6BA 28%, #B38728 55%, #FBF5B7 78%, #AA771C 100%)',
           boxShadow: '0 20px 35px -10px rgba(212, 175, 55, 0.45), inset 0 1px 2px rgba(255, 255, 255, 0.8), inset 0 -2px 4px rgba(0, 0, 0, 0.35)',
           border: '1px solid rgba(255, 255, 255, 0.5)'
         }}
       >
-        {/* Subtle holographic sheen */}
         <div className="absolute inset-0 bg-gradient-to-tr from-white/20 via-transparent to-black/10 pointer-events-none" />
 
-        <div className="relative z-10 space-y-4">
-          {/* Header of Gold Card */}
-          <div className="flex items-start justify-between">
-            <div>
-              <div className="text-[11px] font-black tracking-widest uppercase text-black/90 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 fill-black" />
-                <span>КЛУБНАЯ КАРТА: ЗОЛОТАЯ</span>
-              </div>
-              <div className="text-[10px] font-extrabold text-amber-950/80 tracking-wider">
-                SOCHI PICNICS RESIDENCE
-              </div>
+        <div className="relative z-10 flex items-start justify-between">
+          <div>
+            <div className="text-[11px] font-black tracking-widest uppercase text-black/90 flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 fill-black" />
+              <span>КЛУБНАЯ КАРТА: ЗОЛОТАЯ</span>
             </div>
-
-            <div className="flex items-center gap-2">
-              <span className="text-[10px] bg-black/20 text-black px-2 py-0.5 rounded-lg font-mono font-black border border-black/15">
-                № {String(user.id).padStart(4, '0')}
-              </span>
-              <button
-                onClick={() => {
-                  setEditFirst(user.first_name || '');
-                  setEditLast(user.last_name || '');
-                  setEditNiche(user.niche || '');
-                  setEditRequests(user.requests || '');
-                  setEditOffers(user.offers || '');
-                  setEditContact(user.contact || '');
-                  setShowEdit(true);
-                }}
-                className="px-2.5 py-1 rounded-lg bg-black/20 hover:bg-black/30 text-black text-[11px] font-bold flex items-center gap-1 border border-black/20 transition-all cursor-pointer shadow-sm active:scale-95"
-                title="Редактировать анкету"
-              >
-                <Settings className="w-3.5 h-3.5" />
-                <span>⚙️ Анкета</span>
-              </button>
+            <div className="text-[9px] font-extrabold text-amber-950/80 tracking-wider">
+              SOCHI PIKNIKI RESIDENCE
             </div>
           </div>
 
-          {/* User Name & Niche */}
-          <div className="pt-1">
-            <h2 className="text-xl font-black uppercase text-black tracking-wide drop-shadow-sm truncate">
-              {user.full_name}
-            </h2>
-            <p className="text-xs font-bold text-amber-950 truncate mt-0.5">
-              {user.niche || 'Резидент клуба'}
-            </p>
-          </div>
+          <span className="text-[11px] bg-black/20 text-black px-2.5 py-0.5 rounded-lg font-mono font-black border border-black/15 shadow-sm">
+            № {String(user.id).padStart(4, '0')}
+          </span>
+        </div>
 
-          {/* Bottom Card Footer: Valid thru & PNC balance */}
-          <div className="pt-2 border-t border-black/15 flex items-center justify-between text-xs font-black text-black">
-            <span className="tracking-wider">ГОДЕН ДО: 12/26</span>
-            <div className="px-3 py-1 rounded-xl bg-black/20 border border-black/25 flex items-center gap-1.5 shadow-sm">
-              <span className="text-[10px] uppercase font-bold text-black/80">БАЛАНС PNC:</span>
-              <span className="text-sm font-black text-black">{bonusCount}</span>
-            </div>
+        <div className="relative z-10 py-1">
+          <h2 className="text-xl sm:text-2xl font-black uppercase text-black tracking-wider drop-shadow-sm truncate">
+            {user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'РЕЗИДЕНТ КЛУБА'}
+          </h2>
+        </div>
+
+        <div className="relative z-10 pt-2 border-t border-black/15 flex items-center justify-between text-xs font-black text-black">
+          <span className="tracking-widest text-[11px]">ГОДЕН ДО: 12/26</span>
+          <div className="px-2.5 py-1 rounded-xl bg-black/20 border border-black/25 flex items-center gap-1.5 shadow-sm">
+            <span>{user.bonus_balance || 0}</span>
+            <span>PNC</span>
           </div>
         </div>
       </div>
 
-      {/* 2. Club Status Badges & Progress */}
-      <div className="p-4 rounded-3xl bg-[#14161A] border border-white/10 space-y-3">
-        <div className="text-[11px] font-bold text-neutral-300 uppercase tracking-wider flex items-center justify-between">
-          <span>Клубные Статусы:</span>
-          <span className="text-[10px] text-neutral-400">1000 бонусов = бесплатный пикник</span>
-        </div>
-
-        <div className="grid grid-cols-3 gap-2">
-          {/* СТАТУС-1 */}
-          <div
-            className={`p-2.5 rounded-xl border text-center transition-all ${
-              user.status_1
-                ? 'bg-emerald-950/50 border-emerald-500 text-white shadow-md'
-                : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
-            }`}
-          >
-            <Award className={`w-5 h-5 mx-auto mb-1 ${user.status_1 ? 'text-emerald-400 fill-emerald-400/20' : 'text-neutral-600'}`} />
-            <div className="text-[10px] font-extrabold uppercase">СТАТУС-1</div>
-            <div className="text-[9px] mt-0.5 leading-tight">
-              {user.status_1 ? 'Получен! (10 реф.)' : `${bonusCount}/1000 бонусов`}
+      {/* Task #103: Notifications & Preferences Toggle */}
+      <div className="p-3.5 rounded-2xl bg-[#181B20] border border-white/10 flex items-center justify-between shadow-lg">
+        <div className="flex items-center gap-2.5">
+          <div className="p-2 rounded-xl bg-[#D4AF37]/15 text-[#D4AF37]">
+            <Bell className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="text-xs font-bold text-white flex items-center gap-1.5">
+              <span>🔔 Пуш-оповещения клуба</span>
             </div>
-          </div>
-
-          {/* СТАТУС-2 */}
-          <div
-            className={`p-2.5 rounded-xl border text-center transition-all ${
-              user.status_2
-                ? 'bg-amber-950/50 border-amber-500 text-white shadow-md'
-                : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
-            }`}
-          >
-            <Flame className={`w-5 h-5 mx-auto mb-1 ${user.status_2 ? 'text-amber-400 fill-amber-400/20' : 'text-neutral-600'}`} />
-            <div className="text-[10px] font-extrabold uppercase">СТАТУС-2</div>
-            <div className="text-[9px] mt-0.5 leading-tight">
-              {user.status_2 ? '3 бани подряд!' : `Стрик: ${streakCount}/3`}
+            <div className="text-[10px] text-neutral-400">
+              Новые резиденты, подтверждения оплат и новости
             </div>
-          </div>
-
-          {/* СТАТУС-3 */}
-          <div
-            className={`p-2.5 rounded-xl border text-center transition-all ${
-              user.status_3
-                ? 'bg-[#D4AF37]/20 border-[#D4AF37] text-white shadow-md'
-                : 'bg-black/40 border-white/5 text-neutral-500 opacity-60'
-            }`}
-          >
-            <Trophy className={`w-5 h-5 mx-auto mb-1 ${user.status_3 ? 'text-[#D4AF37] fill-[#D4AF37]/20' : 'text-neutral-600'}`} />
-            <div className="text-[10px] font-extrabold uppercase">СТАТУС-3</div>
-            <div className="text-[9px] mt-0.5 leading-tight">
-              {user.status_3 ? '10+ бань!' : `${bathsCount}/10 бань`}
-            </div>
-          </div>
-        </div>
-
-        {/* Progress bar to STATUS-3 */}
-        <div>
-          <div className="flex items-center justify-between text-[11px] text-neutral-400 mb-1">
-            <span>Прогресс до СТАТУС-3 (10 посещений):</span>
-            <span className="font-bold text-white">{Math.min(10, bathsCount)} / 10</span>
-          </div>
-          <div className="w-full h-2 rounded-full bg-black/60 overflow-hidden border border-white/5">
-            <div
-              className="h-full bg-gradient-to-r from-[#D4AF37] to-[#F3E5AB] transition-all duration-500"
-              style={{ width: `${Math.min(100, (bathsCount / 10) * 100)}%` }}
-            />
-          </div>
-        </div>
-      </div>
-
-      {/* 3. ШЕРИНГ КОНТАКТОВ (QR-код и кнопка Поделиться) */}
-      <div className="p-5 rounded-3xl bg-[#181B20] border border-[#D4AF37]/35 space-y-4 shadow-xl">
-        <div className="flex items-center gap-2">
-          <QrCode className="w-5 h-5 text-[#D4AF37]" />
-          <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-            📲 ШЕРИНГ КОНТАКТОВ
-          </h3>
-        </div>
-
-        <div className="flex items-center gap-4 bg-black/50 p-3.5 rounded-2xl border border-white/5">
-          {/* Dynamic QR Code */}
-          <div className="w-24 h-24 bg-white rounded-2xl p-1.5 shrink-0 flex items-center justify-center shadow-md">
-            <img
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`https://t.me/${botUsername}?start=card_${user.id}`)}`}
-              alt="QR Code Визитка"
-              className="w-full h-full object-contain"
-            />
-          </div>
-
-          <div className="space-y-1.5">
-            <div className="text-xs font-bold text-white flex items-center gap-1">
-              <span>📥 Сканируй для мгновенной связи</span>
-            </div>
-            <p className="text-[11px] text-neutral-300 leading-relaxed">
-              Покажите QR собеседнику для быстрого сохранения контакта или отправьте визитку
-            </p>
           </div>
         </div>
 
         <button
-          onClick={handleShareResidentCard}
-          className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-[#D4AF37]/20 hover:opacity-95 active:scale-[0.99] cursor-pointer"
+          type="button"
+          onClick={handleToggleNotifications}
+          disabled={notifUpdating}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            notificationsEnabled
+              ? 'bg-emerald-500 text-black font-black shadow-md'
+              : 'bg-white/10 text-neutral-400'
+          }`}
         >
-          {copiedCard ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4 fill-current" />}
-          <span>{copiedCard ? 'Визитка скопирована в буфер!' : '🔗 ПОДЕЛИТЬСЯ ВИЗИТКОЙ'}</span>
+          {notificationsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
         </button>
       </div>
 
-      {/* 2. Referral Program Section (Пункт 2) */}
-      <div className="p-5 rounded-3xl bg-[#181B20] border border-white/10 space-y-4 shadow-xl">
+      {/* ======================================================== */}
+      {/* БЛОК 3: РЕФЕРАЛЬНАЯ СИСТЕМА (ТЕПЕРЬ СТРОГО ВЫШЕ ШЕРИНГА) */}
+      {/* ======================================================== */}
+      <div className="p-5 rounded-3xl bg-[#181B20] border border-[#D4AF37]/35 space-y-4 shadow-xl">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Gift className="w-5 h-5 text-[#D4AF37]" />
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-              Реферальная система (+100 бонусов)
+              🎁 РЕФЕРАЛЬНАЯ СИСТЕМА (+100 БОНУСОВ)
             </h3>
           </div>
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/30">
@@ -341,7 +515,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
               className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-bold flex items-center gap-1 shrink-0 shadow-md hover:opacity-95 cursor-pointer"
             >
               <Share2 className="w-3.5 h-3.5" />
-              <span>Поделиться</span>
+              <span>TG</span>
             </button>
           </div>
         </div>
@@ -368,40 +542,101 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
           </div>
         </div>
 
-        {/* 6.1 List of My Referrals */}
+        {/* Task #98: Promo Video button */}
+        <div className="pt-1">
+          <button
+            type="button"
+            onClick={handleSendPromoVideo}
+            disabled={sendingVideo}
+            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-purple-900/60 to-indigo-900/60 border border-purple-500/40 text-purple-200 text-xs font-bold flex items-center justify-center gap-2 hover:bg-purple-900/80 transition-all cursor-pointer"
+          >
+            <Video className="w-4 h-4 text-purple-400" />
+            <span>{sendingVideo ? 'Отправляем видео в бот...' : '🎬 Получить промо-видео с моей ссылкой в бот'}</span>
+          </button>
+          {videoSuccess && (
+            <div className="mt-2 text-center text-xs font-bold text-emerald-400 animate-fade-in">
+              {videoSuccess}
+            </div>
+          )}
+        </div>
+
+        {/* Task #100: Large Golden ПОДЕЛИТЬСЯ Button */}
         <div className="pt-2">
-          <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-            <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
-            Приглашенные вами резиденты ({referrals.length})
-          </h4>
+          <button
+            onClick={handleMainShare}
+            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-[#D4AF37]/20 hover:opacity-95 active:scale-[0.99] cursor-pointer"
+          >
+            {copiedMainShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4 fill-current" />}
+            <span>{copiedMainShare ? 'Приглашение скопировано в буфер!' : '🔗 ПОДЕЛИТЬСЯ'}</span>
+          </button>
+        </div>
+
+        {/* List of My Referrals + Broadcast to Referrals button */}
+        <div className="pt-3 border-t border-white/10 space-y-3">
+          <div className="flex items-center justify-between">
+            <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
+              <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
+              Приглашенные вами резиденты ({referrals.length})
+            </h4>
+
+            {referrals.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowRefBroadcast(true)}
+                className="px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30 text-[11px] font-bold hover:bg-sky-500/30 transition-all cursor-pointer flex items-center gap-1"
+              >
+                <Send className="w-3 h-3" />
+                <span>📢 Рассылка моим</span>
+              </button>
+            )}
+          </div>
 
           {referrals.length > 0 ? (
-            <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-              {referrals.map(ref => (
-                <div
-                  key={ref.id}
-                  className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/5"
-                >
-                  <div className="flex items-center gap-2.5">
-                    <img
-                      src={ref.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'}
-                      alt={ref.full_name}
-                      className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30"
-                    />
-                    <div>
-                      <div className="text-xs font-bold text-white">
-                        {ref.full_name}
-                      </div>
-                      <div className="text-[10px] text-neutral-400">
-                        {ref.niche || 'Резидент клуба'}
+            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
+              {referrals.map(ref => {
+                const cleanTg = (ref.username || ref.contact || '').replace('@', '').trim();
+                const hasTg = cleanTg && !cleanTg.startsWith('+');
+                const chatUrl = hasTg ? `https://t.me/${cleanTg}` : ref.contact ? `tel:${ref.contact}` : null;
+
+                return (
+                  <div
+                    key={ref.id}
+                    className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <img
+                        src={ref.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'}
+                        alt={ref.full_name}
+                        className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-white truncate">
+                          {ref.full_name}
+                        </div>
+                        <div className="text-[10px] text-neutral-400 truncate">
+                          {ref.niche || 'Резидент клуба'}
+                        </div>
                       </div>
                     </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="text-[10px] text-emerald-400 font-bold">
+                        +100
+                      </span>
+                      {chatUrl && (
+                        <a
+                          href={chatUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30 text-[10px] font-bold hover:bg-sky-500/30 transition-all"
+                        >
+                          💬 Написать
+                        </a>
+                      )}
+                    </div>
                   </div>
-                  <span className="text-[10px] text-emerald-400 font-bold">
-                    +100 бонусов
-                  </span>
-                </div>
-              ))}
+                );
+              })}
             </div>
           ) : (
             <div className="p-3.5 rounded-xl bg-black/30 border border-dashed border-white/10 text-center text-xs text-neutral-400">
@@ -411,89 +646,538 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
         </div>
       </div>
 
-      {/* 3. Edit Questionnaire Modal */}
+      {/* ======================================================== */}
+      {/* БЛОК 4: ШЕРИНГ КОНТАКТОВ (QR-ВИЗИТКА)                   */}
+      {/* ======================================================== */}
+      <div className="p-5 rounded-3xl bg-[#181B20] border border-white/10 space-y-4 shadow-xl">
+        <div className="flex items-center gap-2">
+          <QrCode className="w-5 h-5 text-[#D4AF37]" />
+          <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+            📲 ШЕРИНГ КОНТАКТОВ
+          </h3>
+        </div>
+
+        <div className="flex items-center gap-4 bg-black/50 p-3.5 rounded-2xl border border-white/5">
+          <div className="w-24 h-24 bg-white rounded-2xl p-1.5 shrink-0 flex items-center justify-center shadow-md">
+            <img
+              src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`https://t.me/${botUsername}?start=card_${user.id}`)}`}
+              alt="QR Code Визитка"
+              className="w-full h-full object-contain"
+            />
+          </div>
+
+          <div className="space-y-1.5">
+            <div className="text-xs font-bold text-white flex items-center gap-1">
+              <span>📥 Сканируй для мгновенной связи</span>
+            </div>
+            <p className="text-[11px] text-neutral-300 leading-relaxed">
+              Покажите QR собеседнику для быстрого сохранения контакта или отправьте визитку
+            </p>
+          </div>
+        </div>
+
+        <button
+          onClick={handleShareResidentCard}
+          className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-[#D4AF37]/20 hover:opacity-95 active:scale-[0.99] cursor-pointer"
+        >
+          {copiedCard ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4 fill-current" />}
+          <span>{copiedCard ? 'Визитка скопирована в буфер!' : '🔗 ПОДЕЛИТЬСЯ ВИЗИТКОЙ'}</span>
+        </button>
+      </div>
+
+      {/* ======================================================== */}
+      {/* БЛОК 5: «МОЙ ФОТОАЛЬБОМ» (ПУНКТ 99 ЧАСТЬ 3)              */}
+      {/* ======================================================== */}
+      <div className="p-5 rounded-3xl bg-[#181B20] border border-white/10 space-y-4 shadow-xl">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <ImageIcon className="w-5 h-5 text-[#D4AF37]" />
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              📸 МОЙ ФОТОАЛЬБОМ
+            </h3>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowPhotoModal(true)}
+            className="px-3 py-1 rounded-xl bg-[#D4AF37] text-black text-xs font-bold flex items-center gap-1 hover:opacity-95 transition-all cursor-pointer"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Загрузить</span>
+          </button>
+        </div>
+
+        {myPhotos.length > 0 ? (
+          <div className="grid grid-cols-2 gap-3">
+            {myPhotos.map(photo => (
+              <div
+                key={photo.id}
+                className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 flex flex-col justify-between"
+              >
+                <div
+                  className="aspect-square relative cursor-pointer"
+                  onClick={() => setFullscreenPhoto(photo.photo_url)}
+                >
+                  <img
+                    src={photo.photo_url}
+                    alt={photo.caption || 'Фото'}
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="absolute top-1.5 left-1.5">
+                    {photo.is_public ? (
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-black/60 text-emerald-400 border border-emerald-500/30">
+                        🌐 Общий
+                      </span>
+                    ) : (
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-black/60 text-neutral-400 border border-white/20">
+                        🔒 Личное
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                <div className="p-2 flex items-center justify-between bg-[#14161A]">
+                  <span className="text-[10px] text-neutral-300 truncate max-w-[90px]">
+                    {photo.caption || 'Без описания'}
+                  </span>
+                  <div className="flex items-center gap-1">
+                    <button
+                      onClick={() => handleShareMyPhoto(photo)}
+                      className="p-1 rounded bg-white/10 hover:bg-[#D4AF37]/20 text-[#D4AF37] transition-colors"
+                      title="Поделиться"
+                    >
+                      <Share2 className="w-3 h-3" />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteMyPhoto(photo.id)}
+                      className="p-1 rounded bg-white/10 hover:bg-red-500/20 text-neutral-400 hover:text-red-400 transition-colors"
+                      title="Удалить"
+                    >
+                      <Trash2 className="w-3 h-3" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="p-4 rounded-xl bg-black/30 border border-dashed border-white/10 text-center text-xs text-neutral-400">
+            В вашем фотоальбоме пока нет фотографий. Нажмите «Загрузить», чтобы сохранить памятные моменты!
+          </div>
+        )}
+      </div>
+
+      {/* МОДАЛЬНОЕ ОКНО: Рассылка моим приглашенным */}
+      {showRefBroadcast && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#121418] border border-sky-500/40 rounded-2xl p-5 shadow-2xl relative my-auto animate-fade-in space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <Send className="w-4 h-4 text-sky-400" />
+                Рассылка моим приглашенным ({referrals.length})
+              </h3>
+              <button onClick={() => setShowRefBroadcast(false)} className="text-neutral-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {refBroadcastReport && (
+              <div className="p-3 rounded-xl bg-emerald-950/70 border border-emerald-500/50 text-emerald-200 text-xs">
+                {refBroadcastReport}
+              </div>
+            )}
+
+            <form onSubmit={handleSendReferralBroadcast} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-neutral-300 font-semibold mb-1">
+                  Текст сообщения:
+                </label>
+                <textarea
+                  rows={4}
+                  value={refBroadcastText}
+                  onChange={e => setRefBroadcastText(e.target.value)}
+                  placeholder="Привет! На этой неделе иду на Банный Пикник, кто со мной?"
+                  className="w-full bg-black/50 text-xs text-white p-3 rounded-xl border border-white/10 focus:border-sky-400 focus:outline-none"
+                  required
+                />
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowRefBroadcast(false)}
+                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-neutral-300"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={refBroadcastSending || !refBroadcastText.trim()}
+                  className="px-5 py-2 rounded-xl bg-sky-500 hover:bg-sky-600 text-black text-xs font-bold"
+                >
+                  {refBroadcastSending ? 'Отправка...' : 'Отправить'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО: Загрузка фото в альбом */}
+      {showPhotoModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#121418] border border-[#D4AF37]/40 rounded-2xl p-5 shadow-2xl relative my-auto animate-fade-in space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <ImageIcon className="w-4 h-4 text-[#D4AF37]" />
+                Загрузка в «Мой Фотоальбом»
+              </h3>
+              <button onClick={() => setShowPhotoModal(false)} className="text-neutral-400 hover:text-white">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {photoError && (
+              <div className="p-2.5 rounded-xl bg-red-950/70 border border-red-500/50 text-red-200 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{photoError}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleUploadMyPhoto} className="space-y-3">
+              <div>
+                <label className="block text-[11px] text-neutral-300 font-semibold mb-1">
+                  Выберите файл:
+                </label>
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoSelect}
+                  className="w-full text-xs text-neutral-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#D4AF37]/20 file:text-[#F3E5AB] hover:file:bg-[#D4AF37]/30"
+                  required
+                />
+                {photoBase64 && (
+                  <div className="mt-2">
+                    <img src={photoBase64} alt="Preview" className="h-32 rounded-xl object-cover border border-white/10 mx-auto" />
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] text-neutral-300 font-semibold mb-1">
+                  Подпись к фото:
+                </label>
+                <input
+                  type="text"
+                  value={photoCaption}
+                  onChange={e => setPhotoCaption(e.target.value)}
+                  placeholder="Например: В бане с резидентами"
+                  className="w-full bg-black/50 text-xs text-white p-2.5 rounded-xl border border-white/10 focus:border-[#D4AF37] focus:outline-none"
+                />
+              </div>
+
+              {/* Checkbox Показывать всем */}
+              <div className="flex items-center gap-2.5 p-3 rounded-xl bg-black/40 border border-white/5">
+                <input
+                  type="checkbox"
+                  id="my_photo_public_chk"
+                  checked={photoIsPublic}
+                  onChange={e => setPhotoIsPublic(e.target.checked)}
+                  className="w-4 h-4 rounded text-[#D4AF37] focus:ring-0 cursor-pointer"
+                />
+                <label htmlFor="my_photo_public_chk" className="text-xs text-neutral-200 cursor-pointer select-none">
+                  🌐 <b>Показывать всем</b> (в общем альбоме «Отзывы и Фото»)
+                </label>
+              </div>
+
+              <div className="pt-2 flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowPhotoModal(false)}
+                  className="px-4 py-2 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-neutral-300"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={photoSubmitting}
+                  className="px-5 py-2 rounded-xl bg-[#D4AF37] text-black text-xs font-black shadow-md hover:opacity-95"
+                >
+                  {photoSubmitting ? 'Загрузка...' : 'Сохранить'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* FULLSCREEN VIEWER */}
+      {fullscreenPhoto && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/95 p-2 animate-fade-in"
+          onClick={() => setFullscreenPhoto(null)}
+        >
+          <button
+            onClick={() => setFullscreenPhoto(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 text-white hover:bg-white/20 z-10"
+          >
+            <X className="w-6 h-6" />
+          </button>
+          <img
+            src={fullscreenPhoto}
+            alt="Fullscreen"
+            className="max-h-[85vh] max-w-[95vw] object-contain rounded-xl shadow-2xl"
+          />
+        </div>
+      )}
+
+      {/* МОДАЛЬНОЕ ОКНО: Редактирование анкеты */}
       {showEdit && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 backdrop-blur-sm p-4 overflow-y-auto">
-          <div className="w-full max-w-md bg-[#121418] border border-[#D4AF37]/40 rounded-2xl p-5 shadow-2xl relative my-auto animate-fade-in">
-            <h3 className="text-base font-bold text-white mb-4 flex items-center gap-2">
+          <div className="w-full max-w-md bg-[#121418] border border-[#D4AF37]/40 rounded-2xl p-5 shadow-2xl relative my-auto animate-fade-in space-y-4">
+            <h3 className="text-base font-bold text-white flex items-center gap-2">
               <Edit3 className="w-4 h-4 text-[#D4AF37]" />
               Редактирование анкеты
             </h3>
 
+            {editError && (
+              <div className="p-3 rounded-xl bg-red-950/70 border border-red-500/50 text-red-200 text-xs flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0 text-red-400" />
+                <span>{editError}</span>
+              </div>
+            )}
+
             <form onSubmit={handleSaveProfile} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
                 <div>
-                  <label className="text-[10px] text-neutral-400 block mb-1">Имя</label>
+                  <label className="text-[10px] text-neutral-400 block mb-1">
+                    Имя <span className="text-[#D4AF37]">*</span>
+                  </label>
                   <input
                     type="text"
                     value={editFirst}
                     onChange={e => setEditFirst(e.target.value)}
-                    className="w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border border-white/10"
+                    placeholder="Иван"
+                    className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
+                      editFirst && !isEditFirstValid
+                        ? 'border-red-500/70 focus:border-red-500'
+                        : 'border-white/10 focus:border-[#D4AF37]'
+                    }`}
                   />
                 </div>
                 <div>
-                  <label className="text-[10px] text-neutral-400 block mb-1">Фамилия</label>
+                  <label className="text-[10px] text-neutral-400 block mb-1">
+                    Фамилия <span className="text-[#D4AF37]">*</span>
+                  </label>
                   <input
                     type="text"
                     value={editLast}
                     onChange={e => setEditLast(e.target.value)}
-                    className="w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border border-white/10"
+                    placeholder="Иванов"
+                    className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
+                      editLast && !isEditLastValid
+                        ? 'border-red-500/70 focus:border-red-500'
+                        : 'border-white/10 focus:border-[#D4AF37]'
+                    }`}
                   />
                 </div>
               </div>
 
               <div>
-                <label className="text-[10px] text-neutral-400 block mb-1">Сфера / Ниша</label>
+                <label className="text-[10px] text-neutral-400 block mb-1">
+                  Сфера деятельности / Ниша <span className="text-[#D4AF37]">*</span>
+                  <span className="text-[9px] text-neutral-500 ml-1.5">(от 2 символов, например: IT)</span>
+                </label>
                 <input
                   type="text"
                   value={editNiche}
                   onChange={e => setEditNiche(e.target.value)}
-                  className="w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border border-white/10"
+                  placeholder="IT / AI / Девелопмент / Инвестиции"
+                  className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
+                    editNiche && !isEditNicheValid
+                      ? 'border-red-500/70 focus:border-red-500'
+                      : 'border-white/10 focus:border-[#D4AF37]'
+                  }`}
                 />
+                <div className="flex flex-wrap gap-1 mt-1.5">
+                  {NICHE_CHIPS.map((chip) => (
+                    <button
+                      key={chip}
+                      type="button"
+                      onClick={() => setEditNiche(chip)}
+                      className={`text-[10px] px-2 py-0.5 rounded-md border transition-all cursor-pointer ${
+                        editNiche === chip
+                          ? 'bg-[#D4AF37] text-black font-semibold border-[#D4AF37]'
+                          : 'bg-[#181B20] text-neutral-400 border-white/10 hover:border-[#D4AF37]/50 hover:text-white'
+                      }`}
+                    >
+                      {chip}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               <div>
-                <label className="text-[10px] text-neutral-400 block mb-1">Мой запрос</label>
+                <label className="text-[10px] text-neutral-400 block mb-1">
+                  Мой запрос (что ищу) <span className="text-[#D4AF37]">*</span>
+                </label>
                 <textarea
                   rows={2}
                   value={editRequests}
                   onChange={e => setEditRequests(e.target.value)}
-                  className="w-full bg-[#181B20] text-xs text-white p-2 rounded-xl border border-white/10 resize-none"
+                  placeholder="Ищу соинвесторов, партнеров, обмен опытом..."
+                  className={`w-full bg-[#181B20] text-xs text-white p-2 rounded-xl border transition-colors resize-none ${
+                    editRequests && !isEditRequestsValid
+                      ? 'border-red-500/70 focus:border-red-500'
+                      : 'border-white/10 focus:border-[#D4AF37]'
+                  }`}
                 />
               </div>
 
               <div>
-                <label className="text-[10px] text-neutral-400 block mb-1">Чем полезен</label>
+                <label className="text-[10px] text-neutral-400 block mb-1">
+                  Чем полезен клубу <span className="text-[#D4AF37]">*</span>
+                </label>
                 <textarea
                   rows={2}
                   value={editOffers}
                   onChange={e => setEditOffers(e.target.value)}
-                  className="w-full bg-[#181B20] text-xs text-white p-2 rounded-xl border border-white/10 resize-none"
+                  placeholder="Опыт в IT, связи с фондами, аудит бизнес-процессов..."
+                  className={`w-full bg-[#181B20] text-xs text-white p-2 rounded-xl border transition-colors resize-none ${
+                    editOffers && !isEditOffersValid
+                      ? 'border-red-500/70 focus:border-red-500'
+                      : 'border-white/10 focus:border-[#D4AF37]'
+                  }`}
                 />
               </div>
 
               <div>
-                <label className="text-[10px] text-neutral-400 block mb-1">Контакт</label>
+                <label className="text-[10px] text-neutral-400 block mb-1">
+                  Контакт (Telegram или телефон) <span className="text-[#D4AF37]">*</span>
+                </label>
                 <input
                   type="text"
                   value={editContact}
                   onChange={e => setEditContact(e.target.value)}
-                  className="w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border border-white/10"
+                  placeholder="@username или +7..."
+                  className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
+                    editContact && !isEditContactValid
+                      ? 'border-red-500/70 focus:border-red-500'
+                      : 'border-white/10 focus:border-[#D4AF37]'
+                  }`}
                 />
+              </div>
+
+              {/* Наличие авто */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <label className="block text-[10px] font-medium text-neutral-300">
+                  🚗 Наличие авто / Готовность подвезти:
+                </label>
+                <div className="grid grid-cols-3 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setEditCarStatus('driver')}
+                    className={`py-1.5 px-1 text-[10px] rounded-lg border font-medium text-center transition-all ${
+                      editCarStatus === 'driver'
+                        ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/60 font-semibold'
+                        : 'bg-[#181B20] text-neutral-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    🚗 На авто
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditCarStatus('passenger')}
+                    className={`py-1.5 px-1 text-[10px] rounded-lg border font-medium text-center transition-all ${
+                      editCarStatus === 'passenger'
+                        ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-semibold'
+                        : 'bg-[#181B20] text-neutral-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    🚶 Без авто
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditCarStatus('none')}
+                    className={`py-1.5 px-1 text-[10px] rounded-lg border font-medium text-center transition-all ${
+                      editCarStatus === 'none'
+                        ? 'bg-white/15 text-white border-white/30 font-semibold'
+                        : 'bg-[#181B20] text-neutral-400 border-white/10 hover:text-white'
+                    }`}
+                  >
+                    Не важно
+                  </button>
+                </div>
+
+                {editCarStatus === 'driver' && (
+                  <div className="pt-1">
+                    <input
+                      type="text"
+                      value={editCarDetails}
+                      onChange={e => setEditCarDetails(e.target.value)}
+                      placeholder="Откуда выезжаете и сколько мест (напр: Центр Сочи, 3 места)"
+                      className="w-full bg-[#121418] text-xs text-white px-2.5 py-1.5 rounded-lg border border-emerald-500/40 focus:border-emerald-500 focus:outline-none"
+                    />
+                  </div>
+                )}
+                {editCarStatus === 'passenger' && (
+                  <div className="pt-1">
+                    <input
+                      type="text"
+                      value={editCarDetails}
+                      onChange={e => setEditCarDetails(e.target.value)}
+                      placeholder="Откуда ищете попутку (напр: Адлер, Олимпийский парк)"
+                      className="w-full bg-[#121418] text-xs text-white px-2.5 py-1.5 rounded-lg border border-white/10 focus:border-amber-500/50 focus:outline-none"
+                    />
+                  </div>
+                )}
+              </div>
+
+              {/* Point 99 (Part 1): Podcast readiness toggle */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-neutral-300 flex items-center gap-1.5">
+                    <span>🎙</span>
+                    <span>Готовность к Подкасту / Интервью:</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditReadyForPodcast(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editReadyForPodcast ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditReadyForPodcast(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editReadyForPodcast ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
               </div>
 
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
                   onClick={() => setShowEdit(false)}
-                  className="flex-1 py-2.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-300"
+                  className="flex-1 py-2.5 rounded-xl text-xs font-semibold bg-white/5 hover:bg-white/10 text-neutral-300 cursor-pointer"
                 >
                   Отмена
                 </button>
                 <button
                   type="submit"
-                  disabled={saving}
-                  className="flex-1 py-2.5 rounded-xl text-xs font-bold bg-[#D4AF37] text-black hover:opacity-95"
+                  disabled={saving || !isEditFormValid}
+                  className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    isEditFormValid && !saving
+                      ? 'bg-[#D4AF37] text-black hover:opacity-95'
+                      : 'bg-white/5 text-neutral-500 cursor-not-allowed'
+                  }`}
                 >
                   {saving ? 'Сохраняем...' : 'Сохранить'}
                 </button>

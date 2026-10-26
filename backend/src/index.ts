@@ -12,7 +12,10 @@ import { bookingsRouter } from './routes/bookings.js';
 import { networkingRouter } from './routes/networking.js';
 import { profileRouter } from './routes/profile.js';
 import { adminRouter } from './routes/admin.js';
+import { reviewsPhotosRouter } from './routes/reviewsPhotos.js';
+import { foldersRouter } from './routes/folders.js';
 import { initTelegramBot } from './services/botService.js';
+import { syncAllResidentsDisciplineGameStatus } from './services/disciplineGameService.js';
 
 dotenv.config();
 
@@ -30,15 +33,21 @@ if (!eventsCount || eventsCount.count === 0) {
 }
 
 app.use(cors());
-app.use(express.json({ limit: '25mb' }));
-app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+app.use(express.json({ limit: '50mb' }));
+app.use(express.urlencoded({ extended: true, limit: '50mb' }));
 
-// Serve Uploaded Receipts Statically
+// Serve Uploaded Files & Media Statically
 const uploadsDir = path.resolve(process.cwd(), 'uploads');
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
 }
 app.use('/uploads', express.static(uploadsDir));
+
+const mediaDir = path.resolve(process.cwd(), 'media');
+if (!fs.existsSync(mediaDir)) {
+  fs.mkdirSync(mediaDir, { recursive: true });
+}
+app.use('/media', express.static(mediaDir));
 
 // Health check
 app.get('/api/health', (_req, res) => {
@@ -57,6 +66,8 @@ app.use('/api/bookings', bookingsRouter);
 app.use('/api/networking', networkingRouter);
 app.use('/api/profile', profileRouter);
 app.use('/api/admin', adminRouter);
+app.use('/api', reviewsPhotosRouter);
+app.use('/api/folders', foldersRouter);
 
 // Serve Frontend dist if built
 const frontendDist = path.resolve(process.cwd(), '../frontend/dist');
@@ -81,5 +92,10 @@ app.listen(PORT, async () => {
   // Start Bot in background
   initTelegramBot().catch(err => {
     console.error('Bot startup error:', err);
+  });
+
+  // Sync game status for all residents
+  syncAllResidentsDisciplineGameStatus().catch(err => {
+    console.error('Initial game status sync error:', err);
   });
 });

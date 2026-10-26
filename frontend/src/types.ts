@@ -17,6 +17,12 @@ export interface User {
   attendance_streak: number;
   total_attended_baths: number;
   has_paid_visit?: number;
+  has_car?: number | boolean;
+  car_status?: 'driver' | 'passenger' | 'none';
+  car_details?: string | null;
+  in_discipline_game?: number | boolean;
+  ready_for_podcast?: number | boolean;
+  notifications_enabled?: number | boolean;
   onboarding_completed: number;
   role: 'user' | 'admin';
   created_at?: string;
@@ -36,6 +42,11 @@ export interface Attendee {
   status_3: number | boolean;
   username: string | null;
   contact: string | null;
+  has_car?: number | boolean;
+  car_status?: 'driver' | 'passenger' | 'none';
+  car_details?: string | null;
+  in_discipline_game?: number | boolean;
+  ready_for_podcast?: number | boolean;
   payment_method?: string;
 }
 
@@ -92,6 +103,8 @@ export interface ReferralItem {
   full_name: string;
   niche: string;
   avatar_url: string | null;
+  username?: string | null;
+  contact?: string | null;
   created_at: string;
 }
 
@@ -130,4 +143,57 @@ export interface ReferralStatsResponse {
   total_invites: number;
   paying_referrals: number;
   inviters: InviterStat[];
+}
+
+export interface Review {
+  id: number;
+  user_id: number;
+  author_name: string;
+  author_avatar: string | null;
+  author_niche: string | null;
+  author_username: string | null;
+  text: string;
+  photo_url: string | null;
+  created_at: string;
+}
+
+export interface PhotoItem {
+  id: number;
+  user_id: number;
+  author_name?: string;
+  author_avatar?: string | null;
+  author_niche?: string | null;
+  author_username?: string | null;
+  photo_url: string;
+  caption?: string | null;
+  is_public: number | boolean;
+  created_at: string;
+}
+
+export interface UserFolder {
+  id: number;
+  owner_user_id: number | null;
+  name: string;
+  color: string;
+  is_admin: number | boolean;
+  member_count: number;
+  created_at: string;
+}
+
+export interface FolderMember {
+  membership_id: number;
+  folder_id: number;
+  user_id: number;
+  full_name: string;
+  avatar_url: string | null;
+  niche: string | null;
+  contact: string | null;
+  username: string | null;
+  note: string | null;
+  status_1: number | boolean;
+  status_2: number | boolean;
+  status_3: number | boolean;
+  in_discipline_game: number | boolean;
+  has_car: number | boolean;
+  car_status: string | null;
 }

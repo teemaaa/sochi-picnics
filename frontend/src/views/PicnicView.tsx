@@ -3,21 +3,24 @@ import { User, PicnicEvent, Attendee } from '../types';
 import { api } from '../services/api';
 import {
   Calendar, MapPin, Clock, Users, Flame, Gift, Copy, Check,
-  Upload, CheckCircle, AlertCircle, Send, Sparkles, Trophy
+  Upload, CheckCircle, AlertCircle, Send, Sparkles, Trophy, Share2, ShieldCheck
 } from 'lucide-react';
 
 interface Props {
   user: User;
   onUserUpdated: (user: User) => void;
+  onOpenAdmin?: () => void;
+  pendingReceiptsCount?: number;
 }
 
-export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
+export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, pendingReceiptsCount = 0 }) => {
   const [events, setEvents] = useState<PicnicEvent[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(true);
 
   // Booking states
   const [copiedPhone, setCopiedPhone] = useState(false);
+  const [copiedRef, setCopiedRef] = useState(false);
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
@@ -45,15 +48,15 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
   const currentEvent = events[selectedIndex] || null;
 
-  // Format date helper: "22 октября, ЧТ"
+  // Format date helper: "31 ОКТ, СУБ"
   const formatDateLabel = (dateStr: string) => {
     try {
       const d = new Date(dateStr);
       const months = [
-        'янв', 'фев', 'мар', 'апр', 'мая', 'июн',
-        'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'
+        'ЯНВ', 'ФЕВ', 'МАР', 'АПР', 'МАЯ', 'ИЮН',
+        'ИЮЛ', 'АВГ', 'СЕН', 'ОКТ', 'НОЯ', 'ДЕК'
       ];
-      const days = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СБ'];
+      const days = ['ВС', 'ПН', 'ВТ', 'СР', 'ЧТ', 'ПТ', 'СУБ'];
       return {
         dayNum: d.getDate(),
         month: months[d.getMonth()],
@@ -65,12 +68,48 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
     }
   };
 
+  // Predefined event descriptions for Saturday dates
+  const DATE_DESCRIPTIONS: Record<string, string> = {
+    '2026-10-31': 'Пикник, баня и нетворкинг в кругу новых и старых друзей. 5 часов отдыха, парения, вкусного шашлыка и душевного общения на свежем воздухе. Розыгрыш бесплатного посещения следующей бани.',
+    '2026-11-07': 'Отдых, сочный шашлык и правильный нетворкинг в кругу близких по духу людей. 5 часов жара, уюта и живого общения на свежем воздухе. Розыгрыш бесплатного посещения следующей бани.',
+    '2026-11-14': 'Горячая баня, сочный шашлык и крутые знакомства в приятной компании. 5 часов полной перезагрузки, душевных разговоров и качественного отдыха. Розыгрыш бесплатного посещения следующей бани.',
+    '2026-11-21': 'Атмосферный пикник, жаркая банька и полезные знакомства в кругу своих. 5 часов вкусной еды, качественного релакса и отличного настроения. Розыгрыш бесплатного посещения следующей бани.',
+  };
+
   // Copy SBP phone
   const handleCopyPhone = () => {
     if (!currentEvent?.sbp_phone) return;
     navigator.clipboard.writeText(currentEvent.sbp_phone.replace(/[^\d+]/g, ''));
     setCopiedPhone(true);
     setTimeout(() => setCopiedPhone(false), 2000);
+  };
+
+  // Point 83: Share and copy referral link
+  const handleShareRef = () => {
+    const refUrl = `https://t.me/Pikniki_Sochi_bot?start=ref_${user.id}`;
+    const fullText = `Сообщество предпринимателей и активных людей Сочи.\n\nКаждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг\n\n🤝 40 человек\n💰 990 руб/чел\n\n❤️ ПРИСОЕДИНЯЙТЕСЬ ${refUrl}`;
+    const tgUrl = `https://t.me/share/url?text=${encodeURIComponent(fullText)}`;
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
+    } else {
+      window.open(tgUrl, '_blank');
+    }
+  };
+
+  const handleCopyRef = () => {
+    const refUrl = `https://t.me/Pikniki_Sochi_bot?start=ref_${user.id}`;
+    navigator.clipboard.writeText(refUrl);
+    setCopiedRef(true);
+    setTimeout(() => setCopiedRef(false), 2000);
+  };
+
+  const handleOpenAdminTelegram = () => {
+    const adminUrl = 'https://t.me/bogdiscipliny_admin';
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(adminUrl);
+    } else {
+      window.open(adminUrl, '_blank');
+    }
   };
 
   // Handle Receipt Upload
@@ -188,19 +227,21 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
   const isUserConfirmed = currentEvent.user_booking_status === 'confirmed';
   const isUserPending = currentEvent.user_booking_status === 'pending_verification';
+  const selectedDateLabel = formatDateLabel(currentEvent.date);
+  const currentEventDescription = DATE_DESCRIPTIONS[currentEvent.date] || currentEvent.description;
 
   return (
     <div className="p-4 space-y-5 pb-24">
       {/* Hero Visual Card */}
       <div className="relative rounded-3xl overflow-hidden border border-[#D4AF37]/35 shadow-2xl bg-gradient-to-b from-[#181B20] to-[#121417]">
         {/* Banner Image */}
-        <div className="relative h-48 w-full overflow-hidden">
+        <div className="relative h-56 w-full overflow-hidden">
           <img
-            src="https://images.unsplash.com/photo-1540555700478-4be289fbecef?auto=format&fit=crop&w=900&q=80"
-            alt="Банный пикник Сочи"
-            className="w-full h-full object-cover brightness-[0.75] contrast-[1.1]"
+            src="/images/bath-chan-mountains.jpg"
+            alt="Банный Нетворкинг Сочи"
+            className="w-full h-full object-cover brightness-[0.88] contrast-[1.08]"
           />
-          <div className="absolute inset-0 bg-gradient-to-t from-[#121417] via-transparent to-black/40" />
+          <div className="absolute inset-0 bg-gradient-to-t from-[#121417] via-[#121417]/60 to-black/30" />
 
           {/* Badges */}
           <div className="absolute top-3 left-3 flex gap-2">
@@ -213,38 +254,34 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
           <div className="absolute top-3 right-3">
             <span className="px-3 py-1 rounded-full text-[11px] font-semibold bg-black/60 backdrop-blur-md text-[#2ECC71] border border-[#2ECC71]/40 flex items-center gap-1">
               <Users className="w-3 h-3" />
-              Осталось: {currentEvent.seats_available} из {currentEvent.capacity} мест
+              Осталось: {Math.max(0, 40 - (currentEvent.confirmed_count || 0))} из 40 мест
             </span>
           </div>
 
           <div className="absolute bottom-3 left-4 right-4">
-            <h1 className="text-xl font-bold text-white tracking-wide drop-shadow-md">
-              {currentEvent.title}
+            <h1 className="text-2xl font-black text-white tracking-wide drop-shadow-md">
+              Банный Нетворкинг
             </h1>
             <div className="flex items-center gap-3 text-xs text-neutral-300 mt-1">
               <span className="flex items-center gap-1">
                 <MapPin className="w-3.5 h-3.5 text-[#D4AF37]" />
-                {currentEvent.location}
+                {currentEvent.location || 'Хоста, СНТ Рассвет, ул.Центральная, д.8А'}
               </span>
               <span className="flex items-center gap-1">
                 <Clock className="w-3.5 h-3.5 text-[#D4AF37]" />
-                {currentEvent.time}
+                {currentEvent.time || '12:00 - 17:00'}
               </span>
             </div>
           </div>
         </div>
 
-        {/* 5.1 Interactive Selector of 4 Upcoming Dates */}
+        {/* Interactive Selector of 4 Upcoming Dates */}
         <div className="p-4 border-b border-white/10">
-          <label className="block text-xs font-semibold text-neutral-300 uppercase tracking-wider mb-2.5 flex items-center justify-between">
-            <span className="flex items-center gap-1.5">
-              <Calendar className="w-4 h-4 text-[#D4AF37]" />
-              Выберите дату пикника (на месяц вперед)
+          <div className="text-center mb-3">
+            <span className="text-xs font-bold text-neutral-200 uppercase tracking-widest">
+              ВЫБЕРИТЕ ДАТУ
             </span>
-            <span className="text-[10px] text-neutral-500 font-normal">
-              4 ближайшие даты
-            </span>
-          </label>
+          </div>
 
           <div className="grid grid-cols-4 gap-2">
             {events.map((ev, idx) => {
@@ -257,20 +294,17 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
                     setSelectedIndex(idx);
                     setBookingMessage(null);
                   }}
-                  className={`p-2.5 rounded-2xl flex flex-col items-center justify-center text-center transition-all cursor-pointer ${
+                  className={`py-2.5 px-1.5 rounded-2xl flex flex-col items-center justify-center text-center transition-all cursor-pointer ${
                     isSelected
                       ? 'bg-gradient-to-b from-[#D4AF37] to-[#AA7C11] text-black shadow-lg shadow-[#D4AF37]/30 scale-[1.03] font-bold'
                       : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-white/20'
                   }`}
                 >
-                  <span className={`text-[10px] uppercase tracking-wider ${isSelected ? 'text-black/80 font-bold' : 'text-neutral-400'}`}>
+                  <span className={`text-[10px] uppercase font-bold tracking-wider ${isSelected ? 'text-black/85 font-extrabold' : 'text-neutral-400'}`}>
                     {dt.dayOfWeek}
                   </span>
-                  <span className="text-base font-extrabold my-0.5">
-                    {dt.dayNum}
-                  </span>
-                  <span className={`text-[10px] ${isSelected ? 'text-black/80' : 'text-neutral-400'}`}>
-                    {dt.month}
+                  <span className="text-xs font-black my-0.5 leading-tight whitespace-nowrap">
+                    {dt.dayNum} {dt.month}
                   </span>
                 </button>
               );
@@ -281,21 +315,21 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
         {/* Description & Perks */}
         <div className="p-4 space-y-3 text-xs text-neutral-300 border-b border-white/10">
           <p className="leading-relaxed">
-            {currentEvent.description}
+            {currentEventDescription}
           </p>
 
           <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-            <div className="p-2 rounded-xl bg-black/40 border border-white/5 text-center">
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-center items-center h-full min-h-[56px]">
               <span className="block text-[#D4AF37] font-bold">5 часов</span>
-              <span className="text-neutral-400 text-[10px]">релакса и пара</span>
+              <span className="text-neutral-400 text-[10px] mt-0.5">Мощная перезагрузка</span>
             </div>
-            <div className="p-2 rounded-xl bg-black/40 border border-white/5 text-center">
-              <span className="block text-[#D4AF37] font-bold">До 15 чел</span>
-              <span className="text-neutral-400 text-[10px]">камерный формат</span>
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-center items-center h-full min-h-[56px]">
+              <span className="block text-[#D4AF37] font-bold">40 человек</span>
+              <span className="text-neutral-400 text-[10px] mt-0.5">Своё окружение</span>
             </div>
-            <div className="p-2 rounded-xl bg-black/40 border border-white/5 text-center">
-              <span className="block text-[#D4AF37] font-bold">🎰 Розыгрыш</span>
-              <span className="text-neutral-400 text-[10px]">проходки на баню</span>
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-center items-center h-full min-h-[56px]">
+              <span className="block text-[#D4AF37] font-bold">Розыгрыш</span>
+              <span className="text-neutral-400 text-[10px] mt-0.5">Баня Бесплатно</span>
             </div>
           </div>
 
@@ -317,16 +351,16 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
           )}
         </div>
 
-        {/* 5.1 Public Attendees List on this Selected Date */}
+        {/* Public Attendees List on this Selected Date */}
         <div className="p-4 border-b border-white/10 bg-black/20">
-          <div className="flex items-center justify-between mb-3">
+          <div className="mb-3 space-y-0.5">
             <h3 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
               <Users className="w-4 h-4 text-[#D4AF37]" />
-              Участники на {formatDateLabel(currentEvent.date).full} ({currentEvent.attendees?.length || 0})
+              УЧАСТНИКИ {selectedDateLabel.dayNum} {selectedDateLabel.month} {selectedDateLabel.dayOfWeek}
             </h3>
-            <span className="text-[10px] text-[#2ECC71] font-semibold">
-              Подтверждено: {currentEvent.confirmed_count}
-            </span>
+            <div className="text-[11px] text-neutral-400 font-semibold pl-6">
+              ПОДТВЕРЖДЕНО ({currentEvent.confirmed_count || 0} из 40)
+            </div>
           </div>
 
           {currentEvent.attendees && currentEvent.attendees.length > 0 ? (
@@ -343,22 +377,36 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
                       className="w-9 h-9 rounded-full object-cover border border-[#D4AF37]/40 shrink-0"
                     />
                     <div className="min-w-0">
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs font-bold text-white truncate">
                           {att.full_name}
                         </span>
                         {/* Status Badges */}
-                        {att.status_3 ? (
+                        {Boolean(att.status_3) ? (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#D4AF37] text-black">
                             СТАТУС-3
                           </span>
-                        ) : att.status_2 ? (
+                        ) : Boolean(att.status_2) ? (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-amber-500 text-black">
                             СТАТУС-2
                           </span>
-                        ) : att.status_1 ? (
+                        ) : Boolean(att.status_1) ? (
                           <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500 text-black">
                             СТАТУС-1
+                          </span>
+                        ) : null}
+
+                        {/* Discipline Game Badge */}
+                        {Boolean(att.in_discipline_game) ? (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-blue-500/20 text-blue-400 border border-blue-500/30">
+                            ⚡ В игре
+                          </span>
+                        ) : null}
+
+                        {/* Car Badge */}
+                        {Boolean(att.has_car || att.car_status === 'driver') ? (
+                          <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                            🚗 На авто{att.car_details ? `: ${att.car_details}` : ''}
                           </span>
                         ) : null}
                       </div>
@@ -449,7 +497,7 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 </div>
 
                 <p className="text-[11px] text-neutral-400 leading-tight">
-                  1 000 бонусов = 1 БЕСПЛАТНОЕ посещение пикника (даются за 10 приглашенных резидентов).
+                  1 000 бонусов = 1 бесплатное посещение = 10 регистраций в приложении по вашей реферальной ссылке (без обязательного посещения).
                 </p>
 
                 <button
@@ -468,6 +516,27 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
                       : `У вас ${user.bonus_balance || 0} / 1 000 бонусов`}
                   </span>
                 </button>
+
+                {/* Point 71: Quick sharing & copy button */}
+                <div className="pt-1 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleShareRef}
+                    className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md hover:opacity-95 cursor-pointer active:scale-[0.98]"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>📤 Поделиться ссылкой</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyRef}
+                    className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] text-xs font-bold flex items-center gap-1 border border-white/10 cursor-pointer active:scale-95 shrink-0"
+                    title="Скопировать реферальную ссылку"
+                  >
+                    {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedRef ? 'Скопировано!' : '📋'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Option B: Pay via SBP + Attach Receipt */}
@@ -482,7 +551,7 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   <div className="flex items-center justify-between">
                     <span className="text-neutral-400">Номер телефона:</span>
                     <div className="flex items-center gap-1.5 font-bold text-white">
-                      <span>{currentEvent.sbp_phone}</span>
+                      <span>{currentEvent.sbp_phone || '89064381399'}</span>
                       <button
                         onClick={handleCopyPhone}
                         className="p-1 rounded bg-white/10 hover:bg-white/20 text-[#D4AF37] transition-colors"
@@ -494,11 +563,11 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-neutral-400">Банк:</span>
-                    <span className="text-neutral-200">{currentEvent.sbp_bank}</span>
+                    <span className="text-neutral-200">{currentEvent.sbp_bank || 'Т-Банк'}</span>
                   </div>
                   <div className="flex items-center justify-between">
                     <span className="text-neutral-400">Получатель:</span>
-                    <span className="text-neutral-200">{currentEvent.sbp_recipient}</span>
+                    <span className="text-neutral-200">{currentEvent.sbp_recipient || 'Любовь К.'}</span>
                   </div>
                 </div>
 
@@ -566,6 +635,177 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated }) => {
               </div>
             </div>
           )}
+
+          {/* Point 96: Always visible sharing button */}
+          <div className="pt-2 border-t border-white/10 flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleShareRef}
+              className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md hover:opacity-95 cursor-pointer active:scale-[0.98]"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              <span>📤 Поделиться ссылкой</span>
+            </button>
+            <button
+              type="button"
+              onClick={handleCopyRef}
+              className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] text-xs font-bold flex items-center gap-1 border border-white/10 cursor-pointer active:scale-95 shrink-0"
+              title="Скопировать реферальную ссылку"
+            >
+              {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+              <span>{copiedRef ? 'Скопировано!' : '📋'}</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ======================================================== */}
+      {/* ‼️ ПРАВИЛА БАННОГО ПИКНИКА                                */}
+      {/* ======================================================== */}
+      <div 
+        className="p-5 rounded-2xl bg-[#14161A]/95 shadow-xl space-y-4 text-white"
+        style={{
+          border: '1px solid rgba(212, 175, 55, 0.3)'
+        }}
+      >
+        {/* Заголовок блока */}
+        <div className="flex items-center gap-2">
+          <span className="text-lg">‼️</span>
+          <h2 className="text-sm font-black uppercase tracking-wider text-white">
+            ПРАВИЛА БАННОГО ПИКНИКА
+          </h2>
+        </div>
+
+        {/* Список правил */}
+        <div className="space-y-3 text-xs text-neutral-200">
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              1
+            </span>
+            <div className="leading-relaxed">
+              <strong className="text-white">Нет Алкоголя</strong>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              2
+            </span>
+            <div className="leading-relaxed">
+              <strong className="text-white">Только взрослые с 20 лет</strong>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              3
+            </span>
+            <div className="leading-relaxed">
+              <strong className="text-white">Оплата участия 990 руб</strong>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              4
+            </span>
+            <div className="leading-relaxed">
+              <strong className="text-white">Оплата не возвращается.</strong> Не можешь быть сам, отправь друга
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              5
+            </span>
+            <div className="leading-relaxed">
+              <strong className="text-[#F3E5AB] uppercase">БЕРЁШЬ ВКУСНЯШКИ СЕБЕ И УГОСТИТЬ НОВОГО ЗНАКОМОГО.</strong>{' '}
+              <span>ФРУКТЫ, ОВОЩИ, ОРЕШКИ, ЧАЙ, МЁД, ВСЁ ЧТО ХОЧЕШЬ ❤️</span>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              6
+            </span>
+            <div className="leading-relaxed">
+              <strong className="text-white">С организатора шашлык</strong>
+            </div>
+          </div>
+
+          <div className="flex items-start gap-2.5">
+            <span className="w-5 h-5 rounded-full bg-[#D4AF37]/20 border border-[#D4AF37]/40 text-[#F3E5AB] text-[11px] font-black flex items-center justify-center shrink-0 mt-0.5">
+              7
+            </span>
+            <div className="leading-relaxed space-y-1">
+              <div>
+                <strong className="text-white">В 15:00+- знакомимся:</strong>
+              </div>
+              <p className="text-neutral-300 pl-2.5 border-l-2 border-[#D4AF37]/40 text-[11px]">
+                • 30 секунд на презентацию себя — имя, компетенции, ваше предложение или запрос
+              </p>
+            </div>
+          </div>
+        </div>
+
+        {/* Футер блока */}
+        <div className="pt-3 border-t border-white/10 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs text-neutral-300">
+            <span>Вопросы:</span>
+            <button
+              type="button"
+              onClick={handleOpenAdminTelegram}
+              className="text-[#D4AF37] hover:text-[#F3E5AB] font-bold underline cursor-pointer transition-colors"
+            >
+              @bogdiscipliny_admin
+            </button>
+          </div>
+
+          <div className="text-[11px] text-neutral-400 italic">
+            С уважением, Пикники Сочи
+          </div>
+        </div>
+      </div>
+
+      {/* ======================================================== */}
+      {/* 📍 ПУНКТ 90: КАК ДОБРАТЬСЯ (ИНТЕРАКТИВНАЯ КАРТА)          */}
+      {/* ======================================================== */}
+      <div 
+        className="p-5 rounded-2xl bg-[#14161A]/95 shadow-xl space-y-4 text-white"
+        style={{
+          border: '1px solid rgba(212, 175, 55, 0.3)'
+        }}
+      >
+        <div className="flex items-center gap-2">
+          <span className="text-lg">📍</span>
+          <h2 className="text-xs sm:text-sm font-black uppercase tracking-wider text-white">
+            КАК ДОБРАТЬСЯ: ХОСТА, СНТ РАССВЕТ, УЛ. ЦЕНТРАЛЬНАЯ, Д. 8А
+          </h2>
+        </div>
+
+        {/* Interactive Yandex.Map iframe widget */}
+        <div className="relative w-full h-64 rounded-xl overflow-hidden border border-[#D4AF37]/30 bg-black/60 shadow-inner">
+          <iframe 
+            src="https://yandex.ru/map-widget/v1/?text=%D0%A1%D0%BE%D1%87%D0%B8,+%D0%A5%D0%BE%D1%81%D1%82%D0%B0,+%D0%A1%D0%9D%D0%A2+%D0%A0%D0%B0%D1%81%D1%81%D0%B2%D0%B5%D1%82,+%D1%83%D0%BB%D0%B8%D1%86%D0%B0+%D0%A6%D0%B5%D0%BD%D1%82%D1%80%D0%B0%D0%BB%D1%8C%D0%BD%D0%B0%D1%8F,+8%D0%90&z=16"
+            width="100%" 
+            height="100%" 
+            frameBorder="0" 
+            allowFullScreen={true}
+            style={{ position: 'relative' }}
+            title="Интерактивная карта проезда"
+          />
+        </div>
+
+        {/* Action Button */}
+        <div className="pt-1">
+          <a
+            href="https://yandex.ru/maps/?text=%D0%A1%D0%BE%D1%87%D0%B8,+%D0%A5%D0%BE%D1%81%D1%82%D0%B0,+%D0%A1%D0%9D%D0%A2+%D0%A0%D0%B0%D1%81%D1%81%D0%B2%D0%B5%D1%82,+%D1%83%D0%BB%D0%B8%D1%86%D0%B0+%D0%A6%D0%B5%D0%BD%D1%82%D1%80%D0%B0%D0%BB%D1%8C%D0%BD%D0%B0%D1%8F,+8%D0%90"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="w-full py-3 px-3 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#AA7C11] text-black font-extrabold text-xs uppercase tracking-wider text-center flex items-center justify-center gap-2 shadow-lg shadow-[#D4AF37]/20 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+          >
+            <span>🗺 Открыть в Яндекс.Картах / Навигаторе</span>
+          </a>
         </div>
       </div>
     </div>

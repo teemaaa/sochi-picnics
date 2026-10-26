@@ -4,19 +4,21 @@ import { api } from './services/api';
 import { PicnicView } from './views/PicnicView';
 import { ResidentsView } from './views/ResidentsView';
 import { ProfileView } from './views/ProfileView';
+import { ReviewsPhotosView } from './views/ReviewsPhotosView';
 import { AdminView } from './views/AdminView';
 import { OnboardingModal } from './views/OnboardingModal';
 import { WebAuthModal } from './views/WebAuthModal';
 import { ResidentCardModal } from './components/ResidentCardModal';
-import { Flame, Users, User as UserIcon, ShieldCheck } from 'lucide-react';
+import { Flame, Users, User as UserIcon, ShieldCheck, Camera } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [botUsername, setBotUsername] = useState('PicnicSochi_bot');
-  const [activeTab, setActiveTab] = useState<'picnic' | 'residents' | 'profile' | 'admin'>('picnic');
+  const [activeTab, setActiveTab] = useState<'picnic' | 'residents' | 'profile' | 'reviews' | 'admin'>('picnic');
   const [selectedResidentCard, setSelectedResidentCard] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [showWebAuth, setShowWebAuth] = useState(false);
+  const [pendingReceiptsCount, setPendingReceiptsCount] = useState<number>(0);
 
   // Initialize Telegram & Web Authentication
   useEffect(() => {
@@ -49,15 +51,20 @@ export const App: React.FC = () => {
         if (urlTgId) authPayload.auth_tg_id = urlTgId;
         if (urlUsername) authPayload.username = urlUsername;
 
-        // Try local cache if no url params
-        if (!initData && !urlTgId) {
-          const storedUser = localStorage.getItem('picnics_user');
-          if (storedUser) {
-            try {
-              const parsed = JSON.parse(storedUser);
-              if (parsed.telegram_id) authPayload.telegram_id = parsed.telegram_id;
-            } catch {}
+        // Check for referral param (?ref=10 or start=ref_10 or tg start_param)
+        const refQuery = urlParams.get('ref') || urlParams.get('start_param') || urlParams.get('start') || tg?.initDataUnsafe?.start_param;
+        if (refQuery) {
+          const cleanRef = refQuery.replace(/^ref_/, '');
+          if (/^\d+$/.test(cleanRef)) {
+            sessionStorage.setItem('picnics_referrer_id', cleanRef);
+            localStorage.setItem('picnics_referrer_id', cleanRef);
+            // Task #97: Web version opens directly in browser without redirecting!
           }
+        }
+
+        const savedRef = sessionStorage.getItem('picnics_referrer_id') || localStorage.getItem('picnics_referrer_id');
+        if (savedRef && /^\d+$/.test(savedRef)) {
+          authPayload.referrerId = Number(savedRef);
         }
 
         const authRes = await api.getAuthMe(authPayload);
@@ -66,6 +73,12 @@ export const App: React.FC = () => {
           setUser(authRes.user);
           localStorage.setItem('picnics_user', JSON.stringify(authRes.user));
           setShowWebAuth(false);
+
+          if (authRes.user.role === 'admin') {
+            api.adminGetPendingCount()
+              .then(res => setPendingReceiptsCount(res.count))
+              .catch(() => {});
+          }
         } else {
           // Web visitor without Telegram data -> show WebAuthModal
           setShowWebAuth(true);
@@ -126,8 +139,8 @@ export const App: React.FC = () => {
               <span className="text-sm font-black tracking-wider text-white block leading-none">
                 ПИКНИКИ СОЧИ
               </span>
-              <span className="text-[10px] text-[#D4AF37] font-semibold tracking-widest uppercase block mt-0.5">
-                Клубный Нетворкинг
+              <span className="text-[9px] text-[#D4AF37] font-semibold tracking-tight block mt-0.5 truncate max-w-[190px] sm:max-w-none">
+                Сообщество предпринимателей и активных людей Сочи
               </span>
             </div>
           </div>
@@ -140,17 +153,23 @@ export const App: React.FC = () => {
               </div>
             )}
 
+            {/* Task #116: Compact circular/rounded golden shield icon with live red badge */}
             {isAdmin && (
               <button
-                onClick={() => setActiveTab('admin')}
-                className={`p-1.5 rounded-xl transition-all cursor-pointer ${
+                onClick={() => setActiveTab(activeTab === 'admin' ? 'picnic' : 'admin')}
+                className={`relative p-2 rounded-xl transition-all cursor-pointer shadow-md flex items-center justify-center active:scale-95 ${
                   activeTab === 'admin'
-                    ? 'bg-[#D4AF37] text-black shadow-md'
-                    : 'bg-white/5 text-[#D4AF37] border border-[#D4AF37]/30'
+                    ? 'bg-[#D4AF37] text-black shadow-[#D4AF37]/30 ring-2 ring-white/30'
+                    : 'bg-[#181B20] text-[#D4AF37] border border-[#D4AF37]/40 hover:border-[#D4AF37]'
                 }`}
-                title="Админ-панель"
+                title="Панель Администратора"
               >
-                <ShieldCheck className="w-4 h-4" />
+                <ShieldCheck className="w-4 h-4 stroke-[2.2]" />
+                {pendingReceiptsCount > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-red-600 text-white text-[9px] font-black flex items-center justify-center animate-pulse border border-white/50 shadow-md">
+                    {pendingReceiptsCount}
+                  </span>
+                )}
               </button>
             )}
           </div>
@@ -159,23 +178,37 @@ export const App: React.FC = () => {
         {/* Main Content Area */}
         <main className="flex-1 overflow-y-auto">
           {activeTab === 'picnic' && user && (
-            <PicnicView user={user} onUserUpdated={handleUserUpdated} />
+            <PicnicView 
+              user={user} 
+              onUserUpdated={handleUserUpdated} 
+            />
           )}
 
           {activeTab === 'residents' && user && (
-            <ResidentsView />
+            <ResidentsView currentUser={user} />
           )}
 
           {activeTab === 'profile' && user && (
             <ProfileView user={user} onUserUpdated={handleUserUpdated} />
           )}
 
+          {activeTab === 'reviews' && user && (
+            <ReviewsPhotosView user={user} />
+          )}
+
           {activeTab === 'admin' && user && isAdmin && (
-            <AdminView user={user} />
+            <AdminView 
+              user={user} 
+              onReceiptsUpdated={() => {
+                api.adminGetPendingCount()
+                  .then(res => setPendingReceiptsCount(res.count))
+                  .catch(() => {});
+              }}
+            />
           )}
         </main>
 
-        {/* Bottom Navigation (3-4 tabs) */}
+        {/* Bottom Navigation (4 tabs for all users) */}
         {user && (
           <nav className="fixed bottom-0 left-0 right-0 z-40 flex justify-center pointer-events-none">
             <div className="w-full max-w-[480px] bg-[#121418]/95 backdrop-blur-lg border-t border-[#D4AF37]/25 px-2 py-2 flex items-center justify-around pointer-events-auto shadow-2xl">
@@ -218,20 +251,18 @@ export const App: React.FC = () => {
                 <span className="text-[10px] tracking-tight">Профиль</span>
               </button>
 
-              {/* Tab 4: Админка (видна только админам) */}
-              {isAdmin && (
-                <button
-                  onClick={() => setActiveTab('admin')}
-                  className={`flex-1 py-1 flex flex-col items-center justify-center transition-all cursor-pointer ${
-                    activeTab === 'admin'
-                      ? 'text-[#F3E5AB] font-bold scale-105'
-                      : 'text-neutral-400 hover:text-white'
-                  }`}
-                >
-                  <ShieldCheck className={`w-5 h-5 mb-0.5 ${activeTab === 'admin' ? 'text-[#D4AF37]' : ''}`} />
-                  <span className="text-[10px] tracking-tight">Админка</span>
-                </button>
-              )}
+              {/* Tab 4: 📸 Отзывы и Фото (Новая вкладка вместо Админки) */}
+              <button
+                onClick={() => setActiveTab('reviews')}
+                className={`flex-1 py-1 flex flex-col items-center justify-center transition-all cursor-pointer ${
+                  activeTab === 'reviews'
+                    ? 'text-[#F3E5AB] font-bold scale-105'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Camera className={`w-5 h-5 mb-0.5 ${activeTab === 'reviews' ? 'text-[#D4AF37]' : ''}`} />
+                <span className="text-[10px] tracking-tight">Отзывы и Фото</span>
+              </button>
             </div>
           </nav>
         )}

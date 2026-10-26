@@ -1,6 +1,17 @@
-import { User, PicnicEvent, BookingAdminItem, ReferralItem, BonusTransaction, ReferralStatsResponse } from '../types';
+import {
+  User, PicnicEvent, BookingAdminItem, ReferralItem, BonusTransaction,
+  ReferralStatsResponse, Review, PhotoItem, UserFolder, FolderMember
+} from '../types';
 
-const API_BASE = '/api';
+function getApiBase(): string {
+  if (typeof window !== 'undefined') {
+    const path = window.location.pathname.toLowerCase();
+    if (path.includes('/pikniki_sochi')) {
+      return '/Pikniki_Sochi/api';
+    }
+  }
+  return '/api';
+}
 
 async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const storedUser = localStorage.getItem('picnics_user');
@@ -18,7 +29,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     } catch {}
   }
 
-  const response = await fetch(`${API_BASE}${endpoint}`, {
+  const response = await fetch(`${getApiBase()}${endpoint}`, {
     ...options,
     headers
   });
@@ -36,17 +47,17 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
 
 export const api = {
   // Auth
-  async getAuthMe(payload?: { initData?: string; telegram_id?: string; auth_tg_id?: string; username?: string }) {
+  async getAuthMe(payload?: { initData?: string; telegram_id?: string; auth_tg_id?: string; username?: string; referrerId?: number }) {
     return request<{ user: User | null; botUsername: string; token?: string; isWebVisitor?: boolean }>('/auth/me', {
       method: 'POST',
       body: JSON.stringify(payload || {})
     });
   },
 
-  async webLogin(contact: string) {
+  async webLogin(contact: string, referrerId?: number) {
     return request<{ user: User; botUsername: string; token: string }>('/auth/web-login', {
       method: 'POST',
-      body: JSON.stringify({ contact })
+      body: JSON.stringify({ contact, referrerId })
     });
   },
 
@@ -72,6 +83,10 @@ export const api = {
     requests: string;
     offers: string;
     contact: string;
+    has_car?: boolean | number;
+    car_status?: string;
+    car_details?: string;
+    ready_for_podcast?: boolean | number;
   }) {
     return request<{ success: boolean; user: User }>('/onboarding/complete', {
       method: 'POST',
@@ -87,7 +102,6 @@ export const api = {
     });
   },
 
-  // Bookings & Payments
   async uploadReceipt(imageBase64: string, filename?: string) {
     return request<{ success: boolean; receipt_url: string }>('/bookings/upload-receipt', {
       method: 'POST',
@@ -108,8 +122,13 @@ export const api = {
   },
 
   // Networking (Все участники)
-  async getResidents(search?: string) {
-    const query = search ? `?search=${encodeURIComponent(search)}` : '';
+  async getResidents(search?: string, carOnly?: boolean, podcastOnly?: boolean, folderId?: number | null) {
+    const params = new URLSearchParams();
+    if (search) params.set('search', search);
+    if (carOnly) params.set('carOnly', 'true');
+    if (podcastOnly) params.set('podcastOnly', 'true');
+    if (folderId) params.set('folderId', String(folderId));
+    const query = params.toString() ? `?${params.toString()}` : '';
     return request<{ residents: User[] }>(`/networking/residents${query}`, {
       method: 'GET'
     });
@@ -135,6 +154,11 @@ export const api = {
     requests?: string;
     offers?: string;
     contact?: string;
+    has_car?: boolean;
+    car_status?: string;
+    car_details?: string;
+    ready_for_podcast?: boolean | number;
+    notifications_enabled?: boolean | number;
   }) {
     return request<{ success: boolean; user: User }>('/profile/update', {
       method: 'PUT',
@@ -142,21 +166,205 @@ export const api = {
     });
   },
 
-  // Admin Panel
+  // Reviews & Photos
+  async getReviews() {
+    return request<{ reviews: Review[] }>('/reviews', { method: 'GET' });
+  },
+
+  async addReview(data: { userId: number; text: string; photoUrl?: string; photoBase64?: string }) {
+    return request<{ success: boolean; review: Review }>('/reviews', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async deleteReview(reviewId: number, userId: number) {
+    return request<{ success: boolean }>('/reviews/' + reviewId, {
+      method: 'DELETE',
+      body: JSON.stringify({ userId })
+    });
+  },
+
+  async getPhotos() {
+    return request<{ photos: PhotoItem[] }>('/photos', { method: 'GET' });
+  },
+
+  async getMyPhotos(userId: number) {
+    return request<{ photos: PhotoItem[] }>('/photos/my?userId=' + userId, { method: 'GET' });
+  },
+
+  async uploadPhoto(data: { userId: number; imageBase64: string; caption?: string; is_public?: boolean | number }) {
+    return request<{ success: boolean; photo: PhotoItem }>('/photos/upload', {
+      method: 'POST',
+      body: JSON.stringify(data)
+    });
+  },
+
+  async togglePhotoVisibility(photoId: number, userId: number, is_public: boolean | number) {
+    return request<{ success: boolean; is_public: number }>('/photos/' + photoId + '/visibility', {
+      method: 'PUT',
+      body: JSON.stringify({ userId, is_public })
+    });
+  },
+
+  async deletePhoto(photoId: number, userId: number) {
+    return request<{ success: boolean }>('/photos/' + photoId, {
+      method: 'DELETE',
+      body: JSON.stringify({ userId })
+    });
+  },
+
+  // Folders & Personal Notes
+  async getFolders(userId?: number) {
+    const q = userId ? '?userId=' + userId : '';
+    const res = await request<{ personalFolders: UserFolder[]; adminFolders: UserFolder[] }>('/folders' + q, { method: 'GET' });
+    const p = res.personalFolders || [];
+    const a = res.adminFolders || [];
+    return {
+      personalFolders: p,
+      adminFolders: a,
+      folders: [...p, ...a]
+    };
+  },
+
+  async createFolder(dataOrUserId: { userId?: number; name: string; color?: string; is_admin?: boolean | number } | number, name?: string) {
+    const body = typeof dataOrUserId === 'number' 
+      ? { userId: dataOrUserId, name: name || '' }
+      : dataOrUserId;
+    return request<{ success: boolean; folder: UserFolder }>('/folders', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
+  },
+
+  async deleteFolder(folderId: number, userId?: number) {
+    return request<{ success: boolean }>('/folders/' + folderId, {
+      method: 'DELETE',
+      body: JSON.stringify({ userId })
+    });
+  },
+
+  async getFolderMembers(folderId: number) {
+    return request<{ members: FolderMember[] }>('/folders/' + folderId + '/members', { method: 'GET' });
+  },
+
+  async addFolderMember(folderIdOrData: { folderId: number; targetUserId: number; note?: string } | number, targetUserId?: number, note?: string) {
+    const body = typeof folderIdOrData === 'number'
+      ? { folderId: folderIdOrData, targetUserId: targetUserId!, note }
+      : folderIdOrData;
+    return request<{ success: boolean }>('/folders/member', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
+  },
+
+  async removeFolderMember(folderId: number, targetUserId: number) {
+    return request<{ success: boolean }>('/folders/member', {
+      method: 'DELETE',
+      body: JSON.stringify({ folderId, targetUserId })
+    });
+  },
+
+  async getUserMemberships(userId: number, targetUserId: number) {
+    const res = await request<{
+      memberships: Array<{ folder_id: number; note: string | null; folder_name: string; folder_color: string; is_admin: number }>;
+      personalNote: string;
+    }>('/folders/user-memberships?userId=' + userId + '&targetUserId=' + targetUserId, { method: 'GET' });
+    const memberships = res.memberships || [];
+    return {
+      ...res,
+      memberships,
+      folder_ids: memberships.map(m => m.folder_id),
+      note: res.personalNote || ''
+    };
+  },
+
+  async saveUserNote(authorIdOrData: { authorId: number; targetUserId: number; note: string; is_admin?: boolean | number } | number, targetUserId?: number, note?: string) {
+    const body = typeof authorIdOrData === 'number'
+      ? { authorId: authorIdOrData, targetUserId: targetUserId!, note: note || '' }
+      : authorIdOrData;
+    return request<{ success: boolean; note: string }>('/folders/user-note', {
+      method: 'POST',
+      body: JSON.stringify(body)
+    });
+  },
+
+  async setUserNote(authorId: number, targetUserId: number, note: string) {
+    return this.saveUserNote(authorId, targetUserId, note);
+  },
+
+  // Promo Video & Referral Broadcast
+  async sendPromoVideo(userId: number) {
+    return request<{ success: boolean; message: string }>('/profile/send-promo-video', {
+      method: 'POST',
+      body: JSON.stringify({ userId })
+    });
+  },
+
+  async sendReferralBroadcast(userId: number, text: string) {
+    return request<{ success: boolean; report: any }>('/profile/referral-broadcast', {
+      method: 'POST',
+      body: JSON.stringify({ userId, text })
+    });
+  },
+
+  // Admin APIs
+  async adminGetPendingCount() {
+    return request<{ count: number }>('/admin/pending-count', { method: 'GET' });
+  },
+
+  async adminSendBroadcast(data: {
+    audience: string;
+    eventId?: number;
+    event_date?: string;
+    eventDate?: string;
+    folderId?: number;
+    folder_id?: number;
+    text: string;
+    mediaBase64?: string;
+    media_base64?: string;
+    mediaType?: 'photo' | 'video';
+    media_type?: 'photo' | 'video';
+  }) {
+    const payload = {
+      audience: data.audience,
+      text: data.text,
+      mediaBase64: data.mediaBase64 || data.media_base64,
+      mediaType: data.mediaType || data.media_type,
+      eventDate: data.eventDate || data.event_date,
+      folderId: data.folderId || data.folder_id
+    };
+    const res = await request<{ success: boolean; report: { total: number; sent: number; failed: number } }>('/admin/broadcast', {
+      method: 'POST',
+      body: JSON.stringify(payload)
+    });
+    return {
+      success: res.success,
+      report: res.report,
+      total: res.report?.total || 0,
+      sent: res.report?.sent || 0,
+      failed: res.report?.failed || 0
+    };
+  },
+
+  async adminBroadcast(data: any) {
+    return this.adminSendBroadcast(data);
+  },
+
   async adminGetBookings() {
     return request<{ bookings: BookingAdminItem[] }>('/admin/bookings', {
       method: 'GET'
     });
   },
 
-  async adminApproveBooking(bookingId: number) {
-    return request<{ success: boolean; message: string }>(`/admin/bookings/${bookingId}/approve`, {
+  async adminApproveBooking(id: number) {
+    return request<{ success: boolean; message: string }>(`/admin/bookings/${id}/approve`, {
       method: 'POST'
     });
   },
 
-  async adminRejectBooking(bookingId: number) {
-    return request<{ success: boolean; message: string }>(`/admin/bookings/${bookingId}/reject`, {
+  async adminRejectBooking(id: number) {
+    return request<{ success: boolean; message: string }>(`/admin/bookings/${id}/reject`, {
       method: 'POST'
     });
   },
@@ -201,6 +409,12 @@ export const api = {
   async adminGetUsers() {
     return request<{ users: User[] }>('/admin/users', {
       method: 'GET'
+    });
+  },
+
+  async adminDeleteUser(userId: number) {
+    return request<{ success: boolean; message: string }>(`/admin/users/${userId}`, {
+      method: 'DELETE'
     });
   },
 

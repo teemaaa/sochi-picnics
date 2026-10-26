@@ -1,21 +1,39 @@
 import React, { useState, useEffect } from 'react';
-import { User } from '../types';
+import { User, UserFolder } from '../types';
 import { api } from '../services/api';
-import { Search, Send, Flame, Sparkles, Trophy, Award, MessageCircle, X } from 'lucide-react';
+import { Search, Send, Flame, Sparkles, Trophy, Award, X, Mic, Folder, ChevronDown } from 'lucide-react';
 import { ResidentCardModal } from '../components/ResidentCardModal';
 
-export const ResidentsView: React.FC = () => {
+interface ResidentsViewProps {
+  currentUser?: User | null;
+}
+
+export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => {
   const [residents, setResidents] = useState<User[]>([]);
   const [search, setSearch] = useState('');
+  const [carOnly, setCarOnly] = useState(false);
+  const [podcastOnly, setPodcastOnly] = useState(false);
+  const [selectedFolderId, setSelectedFolderId] = useState<number | undefined>(undefined);
+  const [folders, setFolders] = useState<UserFolder[]>([]);
+  const [visibleCount, setVisibleCount] = useState(10);
   const [loading, setLoading] = useState(true);
   const [selectedResident, setSelectedResident] = useState<User | null>(null);
 
-  const loadResidents = async (query?: string) => {
+  // Load user folders for CRM filtering
+  useEffect(() => {
+    if (currentUser) {
+      api.getFolders(currentUser.id)
+        .then(res => setFolders(res.folders || []))
+        .catch(err => console.error('Failed to load folders:', err));
+    }
+  }, [currentUser]);
+
+  const loadResidents = async (query?: string, onlyCars?: boolean, onlyPodcast?: boolean, folderId?: number) => {
     try {
       setLoading(true);
-      const res = await api.getResidents(query);
+      const res = await api.getResidents(query, onlyCars, onlyPodcast, folderId);
       if (res.residents) {
-        setResidents(res.residents);
+        setResidents(res.residents.filter((r: User) => Boolean(r.onboarding_completed)));
       }
     } catch (err) {
       console.error('Failed to load residents:', err);
@@ -25,32 +43,115 @@ export const ResidentsView: React.FC = () => {
   };
 
   useEffect(() => {
+    setVisibleCount(10); // Reset pagination on filter change (Task #101)
     const timeout = setTimeout(() => {
-      loadResidents(search);
+      loadResidents(search, carOnly, podcastOnly, selectedFolderId);
     }, 250);
     return () => clearTimeout(timeout);
-  }, [search]);
+  }, [search, carOnly, podcastOnly, selectedFolderId]);
+
+  const handleOpenGame = () => {
+    const tgBotLink = 'https://t.me/bogdistsipliny_bot';
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(tgBotLink);
+    } else {
+      window.location.href = tgBotLink;
+    }
+  };
+
+  const visibleResidents = residents.slice(0, visibleCount);
+  const hasMore = residents.length > visibleCount;
 
   return (
     <div className="p-4 space-y-4 pb-24 animate-fade-in">
-      {/* Header */}
-      <div>
+      {/* ======================================================== */}
+      {/* 1. CYBER-LUXURY HERO GAME CARD (НАД ЗАГОЛОВКОМ)           */}
+      {/* ======================================================== */}
+      <div 
+        onClick={handleOpenGame}
+        className="relative overflow-hidden rounded-3xl p-5 cursor-pointer transition-all duration-300 hover:scale-[1.01] active:scale-[0.99] shadow-2xl space-y-4 text-white"
+        style={{
+          background: 'linear-gradient(135deg, #0B132B 0%, #1C2541 50%, #0F172A 100%)',
+          border: '1px solid rgba(56, 189, 248, 0.5)',
+          boxShadow: '0 12px 30px -8px rgba(56, 189, 248, 0.3), inset 0 1px 2px rgba(255, 255, 255, 0.15)'
+        }}
+      >
+        {/* Ambient glows */}
+        <div 
+          className="absolute -top-12 -right-12 w-48 h-48 rounded-full pointer-events-none blur-3xl opacity-70"
+          style={{ background: 'radial-gradient(circle, rgba(56, 189, 248, 0.35) 0%, transparent 70%)' }}
+        />
+        <div 
+          className="absolute -bottom-12 -left-12 w-48 h-48 rounded-full pointer-events-none blur-3xl opacity-60"
+          style={{ background: 'radial-gradient(circle, rgba(212, 175, 55, 0.25) 0%, transparent 70%)' }}
+        />
+
+        <div className="relative z-10 space-y-3.5">
+          <div className="flex items-center">
+            <span className="px-3 py-1 rounded-full text-[10px] font-black uppercase tracking-wider bg-gradient-to-r from-sky-500/20 to-amber-500/20 border border-sky-400/40 text-sky-200 shadow-sm flex items-center gap-1.5">
+              <span>⚡</span>
+              <span>ЭКОСИСТЕМА • ГЕЙМИФИКАЦИЯ ЖИЗНИ</span>
+            </span>
+          </div>
+
+          <p className="text-xs text-slate-300 leading-relaxed font-normal">
+            Преврати свои цели, спорт и привычки в увлекательную RPG-игру. Выполняй ежедневные вызовы, копи энергию, открывай артефакты и расти вместе с сильным окружением резидентов клуба!
+          </p>
+
+          <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
+            <div className="p-2 rounded-xl bg-black/40 border border-sky-400/20 text-center flex flex-col items-center justify-center">
+              <span className="text-base mb-0.5">🔥</span>
+              <span className="font-bold text-white text-[10px] leading-tight">Ежедневные челленджи</span>
+            </div>
+            <div className="p-2 rounded-xl bg-black/40 border border-sky-400/20 text-center flex flex-col items-center justify-center">
+              <span className="text-base mb-0.5">🏆</span>
+              <span className="font-bold text-white text-[10px] leading-tight">Рейтинг и уровни</span>
+            </div>
+            <div className="p-2 rounded-xl bg-black/40 border border-[#D4AF37]/30 text-center flex flex-col items-center justify-center">
+              <span className="text-base mb-0.5">💎</span>
+              <span className="font-bold text-amber-200 text-[10px] leading-tight">Дисциплина без выгорания</span>
+            </div>
+          </div>
+
+          <div className="pt-1 flex justify-center">
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleOpenGame();
+              }}
+              className="mx-auto w-fit px-6 py-2 text-xs font-bold rounded-lg text-white uppercase tracking-wider shadow-lg shadow-sky-500/25 flex items-center justify-center transition-all hover:brightness-110 active:scale-[0.99] cursor-pointer whitespace-nowrap"
+              style={{
+                background: 'linear-gradient(135deg, #0088FF 0%, #0055FF 50%, #D4AF37 100%)',
+                border: '1px solid rgba(255, 255, 255, 0.25)'
+              }}
+            >
+              <span>ИГРА БОГ ДИСЦИПЛИНЫ</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* ======================================================== */}
+      {/* 2. ЗАГОЛОВОК СТРАНИЦЫ (СТРОГО ПОД БАННЕРОМ)              */}
+      {/* ======================================================== */}
+      <div className="pt-1">
         <h1 className="text-xl font-extrabold text-white tracking-wide flex items-center gap-2">
           <span>👥 Все участники клуба</span>
         </h1>
         <p className="text-xs text-neutral-400 mt-1">
-          Единая база резидентов «Пикники Сочи». Находите партнеров, соинвесторов и единомышленников.
+          Сообщество предпринимателей и активных людей Сочи
         </p>
       </div>
 
-      {/* 7. Smart Real-time Search Across 5 Fields */}
+      {/* Smart Search Bar */}
       <div className="relative">
         <Search className="w-4 h-4 text-neutral-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           type="text"
           value={search}
           onChange={e => setSearch(e.target.value)}
-          placeholder="Поиск по имени, нише, запросу или предложению..."
+          placeholder="Поиск по имени, нише, запросу, авто..."
           className="w-full bg-[#181B20] text-sm text-white pl-10 pr-9 py-3 rounded-2xl border border-white/10 focus:border-[#D4AF37] focus:outline-none transition-colors shadow-inner"
         />
         {search && (
@@ -63,10 +164,74 @@ export const ResidentsView: React.FC = () => {
         )}
       </div>
 
+      {/* Quick Filter Chips (All, Car, Podcast, Folders) */}
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={() => {
+            setCarOnly(false);
+            setPodcastOnly(false);
+            setSelectedFolderId(undefined);
+          }}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+            !carOnly && !podcastOnly && selectedFolderId === undefined
+              ? 'bg-[#D4AF37] text-black shadow-md shadow-[#D4AF37]/20 font-black'
+              : 'bg-[#181B20] text-neutral-400 border border-white/10 hover:text-white'
+          }`}
+        >
+          Все ({residents.length})
+        </button>
+
+        <button
+          onClick={() => setCarOnly(!carOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            carOnly
+              ? 'bg-emerald-500 text-black shadow-md shadow-emerald-500/20 font-black'
+              : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-emerald-500/50 hover:text-white'
+          }`}
+        >
+          <span>🚗 На авто</span>
+        </button>
+
+        {/* Task #99 Part 1: Podcast Filter Chip */}
+        <button
+          onClick={() => setPodcastOnly(!podcastOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            podcastOnly
+              ? 'bg-purple-500 text-black shadow-md shadow-purple-500/20 font-black'
+              : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-purple-500/50 hover:text-white'
+          }`}
+        >
+          <Mic className="w-3 h-3" />
+          <span>🎙 Подкаст / Интервью</span>
+        </button>
+
+        {/* Task #99 Part 2: Folder selector if user has folders */}
+        {folders.length > 0 && (
+          <div className="flex items-center gap-1 overflow-x-auto py-0.5">
+            {folders.map(f => (
+              <button
+                key={f.id}
+                onClick={() => setSelectedFolderId(selectedFolderId === f.id ? undefined : f.id)}
+                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
+                  selectedFolderId === f.id
+                    ? 'bg-amber-400 text-black font-black'
+                    : 'bg-[#181B20] text-amber-200/80 border border-amber-400/30 hover:border-amber-400'
+                }`}
+              >
+                <Folder className="w-3 h-3" />
+                <span>{f.name}</span>
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+
       {/* Stats counter */}
       <div className="flex items-center justify-between text-xs text-neutral-400 px-1">
-        <span>Найдено участников: <b className="text-white">{residents.length}</b></span>
-        {search && <span className="text-[#D4AF37]">Фильтр активен</span>}
+        <span>Показано: <b className="text-white">{Math.min(visibleCount, residents.length)}</b> из <b className="text-white">{residents.length}</b></span>
+        {(search || carOnly || podcastOnly || selectedFolderId !== undefined) && (
+          <span className="text-[#D4AF37]">Фильтр активен</span>
+        )}
       </div>
 
       {/* Residents List */}
@@ -76,7 +241,7 @@ export const ResidentsView: React.FC = () => {
         </div>
       ) : residents.length > 0 ? (
         <div className="space-y-3">
-          {residents.map(res => {
+          {visibleResidents.map(res => {
             const cleanTg = (res.username || res.contact || '').replace('@', '').trim();
             const hasTelegram = cleanTg && !cleanTg.startsWith('+');
 
@@ -86,7 +251,7 @@ export const ResidentsView: React.FC = () => {
                 onClick={() => setSelectedResident(res)}
                 className="p-4 rounded-2xl bg-gradient-to-b from-[#181B20] to-[#121417] border border-white/10 hover:border-[#D4AF37]/50 transition-all shadow-lg space-y-3 cursor-pointer"
               >
-                {/* Top: Avatar, Name, Statuses */}
+                {/* Top: Avatar, Name, Statuses, Badges */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
                     <img
@@ -101,22 +266,44 @@ export const ResidentsView: React.FC = () => {
                         </h3>
 
                         {/* Status Badges 1-2-3 */}
-                        {res.status_3 ? (
+                        {Boolean(res.status_3) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-[#D4AF37] text-black flex items-center gap-1 shadow-sm">
                             <Trophy className="w-2.5 h-2.5 fill-black" />
                             СТАТУС-3
                           </span>
                         ) : null}
-                        {res.status_2 ? (
+                        {Boolean(res.status_2) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500 text-black flex items-center gap-1 shadow-sm">
                             <Flame className="w-2.5 h-2.5 fill-black" />
                             СТАТУС-2
                           </span>
                         ) : null}
-                        {res.status_1 ? (
+                        {Boolean(res.status_1) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500 text-black flex items-center gap-1 shadow-sm">
                             <Award className="w-2.5 h-2.5 fill-black" />
                             СТАТУС-1
+                          </span>
+                        ) : null}
+
+                        {/* Point 78: Discipline Game Badge */}
+                        {Boolean(res.in_discipline_game) ? (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-blue-500/20 text-blue-400 border border-blue-500/40 flex items-center gap-1 shadow-sm">
+                            ⚡ В игре: Бог Дисциплины
+                          </span>
+                        ) : null}
+
+                        {/* Task #99 Part 1: Podcast interview badge */}
+                        {Boolean(res.ready_for_podcast) ? (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1 shadow-sm">
+                            <Mic className="w-2.5 h-2.5" />
+                            🎙 Подкаст
+                          </span>
+                        ) : null}
+
+                        {/* Point 76: Car Badge */}
+                        {Boolean(res.has_car || res.car_status === 'driver') ? (
+                          <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500/20 text-emerald-400 border border-emerald-500/40 flex items-center gap-1 shadow-sm">
+                            🚗 На авто{res.car_details ? `: ${res.car_details}` : ''}
                           </span>
                         ) : null}
                       </div>
@@ -133,6 +320,7 @@ export const ResidentsView: React.FC = () => {
                       href={`https://t.me/${cleanTg}`}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
                       className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-semibold flex items-center gap-1.5 shrink-0 shadow-md hover:opacity-95 active:scale-95 transition-all"
                     >
                       <Send className="w-3 h-3 fill-white" />
@@ -168,22 +356,43 @@ export const ResidentsView: React.FC = () => {
               </div>
             );
           })}
+
+          {/* Task #101: Show More Button */}
+          {hasMore && (
+            <div className="pt-2 text-center">
+              <button
+                type="button"
+                onClick={() => setVisibleCount(prev => prev + 10)}
+                className="w-full py-3.5 rounded-2xl bg-[#181B20] border-2 border-[#D4AF37]/40 text-[#F3E5AB] text-xs font-extrabold uppercase tracking-wider hover:bg-[#D4AF37] hover:text-black transition-all shadow-lg shadow-black/40 flex items-center justify-center gap-2 cursor-pointer active:scale-[0.99]"
+              >
+                <span>➕ ПОКАЗАТЬ ЕЩЁ (10)</span>
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <div className="p-8 text-center rounded-2xl bg-[#181B20]/40 border border-dashed border-white/10 text-neutral-400 text-xs space-y-2">
           <p>По вашему запросу ничего не найдено.</p>
-          <button
-            onClick={() => setSearch('')}
-            className="text-xs text-[#D4AF37] underline cursor-pointer"
-          >
-            Сбросить поиск
-          </button>
+          {(search || carOnly || podcastOnly || selectedFolderId !== undefined) && (
+            <button
+              onClick={() => {
+                setSearch('');
+                setCarOnly(false);
+                setPodcastOnly(false);
+                setSelectedFolderId(undefined);
+              }}
+              className="text-xs text-[#D4AF37] underline cursor-pointer"
+            >
+              Сбросить фильтры
+            </button>
+          )}
         </div>
       )}
 
       {selectedResident && (
         <ResidentCardModal
           resident={selectedResident}
+          currentUser={currentUser}
           onClose={() => setSelectedResident(null)}
         />
       )}

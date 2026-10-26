@@ -9,20 +9,28 @@ interface Props {
 }
 
 export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
+  const isNew = !user.onboarding_completed;
   const [firstName, setFirstName] = useState(user.first_name || user.full_name?.split(' ')[0] || '');
   const [lastName, setLastName] = useState(user.last_name || user.full_name?.split(' ').slice(1).join(' ') || '');
-  const [niche, setNiche] = useState(user.niche || '');
-  const [requests, setRequests] = useState(user.requests || '');
-  const [offers, setOffers] = useState(user.offers || '');
+  const [niche, setNiche] = useState(isNew ? '' : (user.niche || ''));
+  const [requests, setRequests] = useState(isNew ? '' : (user.requests || ''));
+  const [offers, setOffers] = useState(isNew ? '' : (user.offers || ''));
   const [contact, setContact] = useState(user.contact || (user.username ? `@${user.username}` : ''));
+  const [carStatus, setCarStatus] = useState<'driver' | 'passenger' | 'none'>(
+    user.car_status || (user.has_car ? 'driver' : 'none')
+  );
+  const [carDetails, setCarDetails] = useState(user.car_details || '');
+  const [readyForPodcast, setReadyForPodcast] = useState<boolean>(Boolean(user.ready_for_podcast));
+
+  const NICHE_CHIPS = ['IT', 'Маркетинг', 'Инвестиции', 'Недвижимость', 'Селлер / E-com', 'Строительство', 'Услуги / Эксперт'];
 
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Strict validation helper
+  // Strict validation helper (min 2 chars for niche: IT, AI, PR, etc.)
   const isFirstNameValid = firstName.trim().length >= 2;
   const isLastNameValid = lastName.trim().length >= 2;
-  const isNicheValid = niche.trim().length >= 3;
+  const isNicheValid = niche.trim().length >= 2;
   const isRequestsValid = requests.trim().length >= 5;
   const isOffersValid = offers.trim().length >= 5;
   const isContactValid = contact.trim().length >= 3;
@@ -37,8 +45,12 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!niche.trim()) {
+      setError('Укажите сферу деятельности (например: IT, Маркетинг)');
+      return;
+    }
     if (!isFormValid) {
-      setError('Пожалуйста, заполните все 6 обязательных полей анкеты');
+      setError('Пожалуйста, заполните все обязательные поля анкеты (Ниша от 2 симв.)');
       return;
     }
 
@@ -52,7 +64,11 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
         niche: niche.trim(),
         requests: requests.trim(),
         offers: offers.trim(),
-        contact: contact.trim()
+        contact: contact.trim(),
+        has_car: carStatus === 'driver',
+        car_status: carStatus,
+        car_details: carDetails.trim(),
+        ready_for_podcast: readyForPodcast
       });
 
       if (res.success && res.user) {
@@ -101,7 +117,7 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
                 value={firstName}
                 onChange={e => setFirstName(e.target.value)}
                 placeholder="Олег"
-                className={`w-full bg-[#181B20] text-sm text-white px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
+                className={`w-full bg-[#181B20] text-sm text-white placeholder:text-neutral-500 px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
                   firstName && !isFirstNameValid
                     ? 'border-red-500/70 focus:border-red-500'
                     : 'border-white/10 focus:border-[#D4AF37]'
@@ -117,7 +133,7 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
                 value={lastName}
                 onChange={e => setLastName(e.target.value)}
                 placeholder="Кабаков"
-                className={`w-full bg-[#181B20] text-sm text-white px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
+                className={`w-full bg-[#181B20] text-sm text-white placeholder:text-neutral-500 px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
                   lastName && !isLastNameValid
                     ? 'border-red-500/70 focus:border-red-500'
                     : 'border-white/10 focus:border-[#D4AF37]'
@@ -135,13 +151,30 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
               type="text"
               value={niche}
               onChange={e => setNiche(e.target.value)}
-              placeholder="Девелопмент / Инвестиции / IT / Маркетинг"
-              className={`w-full bg-[#181B20] text-sm text-white px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
+              placeholder="Например: IT, Маркетинг, Недвижимость"
+              className={`w-full bg-[#181B20] text-sm text-white placeholder:text-neutral-500 px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
                 niche && !isNicheValid
                   ? 'border-red-500/70 focus:border-red-500'
                   : 'border-white/10 focus:border-[#D4AF37]'
               }`}
             />
+            {/* Quick Niche Chips */}
+            <div className="flex flex-wrap gap-1.5 mt-2">
+              {NICHE_CHIPS.map((chip) => (
+                <button
+                  key={chip}
+                  type="button"
+                  onClick={() => setNiche(chip)}
+                  className={`text-[11px] px-2.5 py-1 rounded-lg border transition-all cursor-pointer ${
+                    niche === chip
+                      ? 'bg-[#D4AF37] text-black font-semibold border-[#D4AF37]'
+                      : 'bg-[#181B20] text-neutral-300 border-white/10 hover:border-[#D4AF37]/50 hover:text-white'
+                  }`}
+                >
+                  {chip}
+                </button>
+              ))}
+            </div>
           </div>
 
           {/* 4. Мой запрос */}
@@ -153,8 +186,8 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
               rows={2}
               value={requests}
               onChange={e => setRequests(e.target.value)}
-              placeholder="Ищу соинвесторов в проект, сильных партнеров, обмен опытом..."
-              className={`w-full bg-[#181B20] text-sm text-white px-3 py-2 rounded-xl border transition-colors focus:outline-none resize-none ${
+              placeholder="Например: Ищу соинвесторов в проект, сильных партнеров, обмен опытом"
+              className={`w-full bg-[#181B20] text-sm text-white placeholder:text-neutral-500 px-3 py-2 rounded-xl border transition-colors focus:outline-none resize-none ${
                 requests && !isRequestsValid
                   ? 'border-red-500/70 focus:border-red-500'
                   : 'border-white/10 focus:border-[#D4AF37]'
@@ -171,8 +204,8 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
               rows={2}
               value={offers}
               onChange={e => setOffers(e.target.value)}
-              placeholder="Экспертиза в строительстве, аудит маркетинга, выходы на ЛПР..."
-              className={`w-full bg-[#181B20] text-sm text-white px-3 py-2 rounded-xl border transition-colors focus:outline-none resize-none ${
+              placeholder="Например: Экспертиза в девелопменте, выходы на инвесторов, аудит бизнеса"
+              className={`w-full bg-[#181B20] text-sm text-white placeholder:text-neutral-500 px-3 py-2 rounded-xl border transition-colors focus:outline-none resize-none ${
                 offers && !isOffersValid
                   ? 'border-red-500/70 focus:border-red-500'
                   : 'border-white/10 focus:border-[#D4AF37]'
@@ -190,12 +223,110 @@ export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
               value={contact}
               onChange={e => setContact(e.target.value)}
               placeholder="@username или +7 (999) 000-00-00"
-              className={`w-full bg-[#181B20] text-sm text-white px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
+              className={`w-full bg-[#181B20] text-sm text-white placeholder:text-neutral-500 px-3 py-2.5 rounded-xl border transition-colors focus:outline-none ${
                 contact && !isContactValid
                   ? 'border-red-500/70 focus:border-red-500'
                   : 'border-white/10 focus:border-[#D4AF37]'
               }`}
             />
+          </div>
+
+          {/* 7. Наличие авто / Готовность подвезти */}
+          <div className="bg-[#181B20]/60 p-3 rounded-xl border border-white/5 space-y-2">
+            <label className="block text-[11px] font-medium text-neutral-300">
+              🚗 Наличие авто / Готовность подвезти:
+            </label>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setCarStatus('driver')}
+                className={`py-2 px-1 text-[11px] rounded-lg border font-medium text-center transition-all ${
+                  carStatus === 'driver'
+                    ? 'bg-emerald-500/20 text-emerald-400 border-emerald-500/60 font-semibold'
+                    : 'bg-[#181B20] text-neutral-400 border-white/10 hover:text-white'
+                }`}
+              >
+                🚗 На авто
+              </button>
+              <button
+                type="button"
+                onClick={() => setCarStatus('passenger')}
+                className={`py-2 px-1 text-[11px] rounded-lg border font-medium text-center transition-all ${
+                  carStatus === 'passenger'
+                    ? 'bg-amber-500/20 text-amber-300 border-amber-500/60 font-semibold'
+                    : 'bg-[#181B20] text-neutral-400 border-white/10 hover:text-white'
+                }`}
+              >
+                🚶 Без авто
+              </button>
+              <button
+                type="button"
+                onClick={() => setCarStatus('none')}
+                className={`py-2 px-1 text-[11px] rounded-lg border font-medium text-center transition-all ${
+                  carStatus === 'none'
+                    ? 'bg-white/15 text-white border-white/30 font-semibold'
+                    : 'bg-[#181B20] text-neutral-400 border-white/10 hover:text-white'
+                }`}
+              >
+                Не важно
+              </button>
+            </div>
+
+            {carStatus === 'driver' && (
+              <div className="pt-1">
+                <input
+                  type="text"
+                  value={carDetails}
+                  onChange={e => setCarDetails(e.target.value)}
+                  placeholder="Откуда выезжаете и сколько мест (напр: Центр Сочи, 3 места)"
+                  className="w-full bg-[#121418] text-xs text-white px-3 py-2 rounded-lg border border-emerald-500/40 focus:border-emerald-500 focus:outline-none"
+                />
+              </div>
+            )}
+            {carStatus === 'passenger' && (
+              <div className="pt-1">
+                <input
+                  type="text"
+                  value={carDetails}
+                  onChange={e => setCarDetails(e.target.value)}
+                  placeholder="Откуда ищете попутку (напр: Адлер, Олимпийский парк)"
+                  className="w-full bg-[#121418] text-xs text-white px-3 py-2 rounded-lg border border-white/10 focus:border-amber-500/50 focus:outline-none"
+                />
+              </div>
+            )}
+          </div>
+
+          {/* Point 99 (Part 1): Podcast readiness toggle */}
+          <div className="p-3 rounded-xl bg-black/40 border border-white/5 space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                <span>🎙</span>
+                <span>Готовность к Подкасту / Интервью</span>
+              </span>
+              <div className="flex items-center gap-1 bg-[#121418] p-1 rounded-lg border border-white/10">
+                <button
+                  type="button"
+                  onClick={() => setReadyForPodcast(true)}
+                  className={`px-3 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                    readyForPodcast ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  ДА
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setReadyForPodcast(false)}
+                  className={`px-3 py-1 rounded text-xs font-bold transition-all cursor-pointer ${
+                    !readyForPodcast ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                  }`}
+                >
+                  НЕТ
+                </button>
+              </div>
+            </div>
+            <p className="text-[10px] text-neutral-400 leading-tight">
+              Интересно ли вам выступить спикером на подкасте клуба или дать клубное интервью?
+            </p>
           </div>
 
           {/* Submit Button */}

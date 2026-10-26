@@ -37,6 +37,22 @@ export async function initTelegramBot(): Promise<Bot | null> {
       const webAppUrl = process.env.WEBAPP_URL || process.env.APP_URL || 'http://localhost:4100';
       const isHttps = webAppUrl.startsWith('https://');
 
+      // Bind WebApp Menu Button
+      try {
+        if (isHttps) {
+          await bot.api.setChatMenuButton({
+            menu_button: {
+              type: 'web_app',
+              text: '🔥 Войти в клуб',
+              web_app: { url: webAppUrl }
+            }
+          });
+          console.log(`✅ WebApp Chat Menu Button set to: ${webAppUrl}`);
+        }
+      } catch (err) {
+        console.warn('Could not set ChatMenuButton:', err);
+      }
+
       // 1. Handle /start with deep linking (ref_<userId>)
       bot.command('start', async (ctx) => {
         const match = ctx.match; // parameter after /start (e.g. ref_1)
@@ -153,19 +169,21 @@ export async function initTelegramBot(): Promise<Bot | null> {
         // Welcome message with Mini App WebApp Button
         const keyboard = new InlineKeyboard();
         if (isHttps) {
-          keyboard.webApp('🔥 Открыть Пикники Сочи', webAppUrl);
+          keyboard.webApp('🔥 Войти в клуб', webAppUrl);
         } else {
-          keyboard.url('🔥 Открыть Пикники Сочи (Веб)', webAppUrl);
+          keyboard.url('🔥 Войти в клуб (Веб)', webAppUrl);
         }
-        keyboard.row().url('💬 Чат с организатором', 'https://t.me/Olegkabakov');
 
         await ctx.reply(
           `🌲 <b>ДОБРО ПОЖАЛОВАТЬ В КЛУБ «ПИКНИКИ СОЧИ»</b>\n\n` +
-          `Камерное сообщество предпринимателей, инвесторов и экспертов.\n` +
-          `Каждую неделю мы собираемся на видовые банные пикники в Красной Поляне, паримся с горными травами и ведем живой нетворкинг.\n\n` +
-          `🔹 <b>Ближайшие даты:</b> четверги и субботы (выбор из 4 слотов в приложении)\n` +
-          `🔹 <b>Ваш бонусный баланс:</b> ${user.bonus_balance || 0} бонусов\n\n` +
-          `Нажмите кнопку ниже, чтобы войти в клуб:`,
+          `🌿 Сообщество предпринимателей и активных людей Сочи.\n\n` +
+          `🔥 Каждая суббота: Баня + Шашлык + Пикник + Нетворкинг\n` +
+          `🤝 Встреча друзей, отдых и новые знакомства.\n\n` +
+          `- 40 человек\n` +
+          `- 990 руб/чел\n` +
+          `- 12:00 – 17:00\n\n` +
+          `Нажмите кнопку ниже⏬, чтобы войти в приложение\n` +
+          `(Под сообщением кнопка WebApp 🔥 Войти в клуб).`,
           {
             parse_mode: 'HTML',
             reply_markup: keyboard,
@@ -393,4 +411,130 @@ export async function sendRaffleWinnerNotification(
   } catch (err) {
     console.warn('Could not send raffle winner push:', err);
   }
+}
+
+/**
+ * Notify Admins of New Resident Registration
+ */
+export async function notifyAdminsNewUser(newUser: any, inviterName: string | null) {
+  if (!botInstance) return;
+  const adminUsers = db.prepare(`
+    SELECT telegram_id FROM users WHERE role = 'admin' AND telegram_id IS NOT NULL
+  `).all() as any[];
+
+  const text =
+    `🆕 <b>Новый резидент в клубе:</b> ${newUser.full_name} (${newUser.niche || 'Без ниши'})\n` +
+    `👤 <b>Пригласил:</b> ${inviterName || 'Прямой вход'}\n` +
+    `📱 <b>Контакт:</b> ${newUser.contact || (newUser.username ? `@${newUser.username}` : 'Не указан')}`;
+
+  for (const admin of adminUsers) {
+    try {
+      await botInstance.api.sendMessage(admin.telegram_id, text, { parse_mode: 'HTML' });
+    } catch {}
+  }
+}
+
+/**
+ * Send Promo Video with User Referral Links to User's PM
+ */
+export async function sendPromoVideoToUser(telegramId: string, userId: number, userName: string) {
+  if (!botInstance || !telegramId) return false;
+  const tgLink = `https://t.me/${currentBotUsername}?start=ref_${userId}`;
+  const webLink = `https://pikniki-sochi.bog-distsipliny.ru/?ref=${userId}`;
+
+  const caption =
+    `🌲 <b>КЛУБ «ПИКНИКИ СОЧИ»</b>\n` +
+    `🌿 Сообщество предпринимателей и активных людей Сочи.\n\n` +
+    `🔥 Каждая суббота с 12:00 до 17:00: Баня + Пикник + Шашлык + Нетворкинг\n` +
+    `🤝 40 человек | 990 руб/чел\n\n` +
+    `🌲 <b>Приглашение от:</b> ${userName}\n\n` +
+    `❤️ <b>ПРИСОЕДИНЯЙТЕСЬ:</b>\n` +
+    `📲 В Telegram: ${tgLink}\n` +
+    `🌐 В браузере: ${webLink}`;
+
+  const videoPaths = [
+    path.resolve(process.cwd(), 'media/promo.mp4'),
+    path.resolve(process.cwd(), 'frontend/public/media/promo.mp4'),
+    path.resolve(process.cwd(), '../frontend/public/media/promo.mp4'),
+    path.resolve(process.cwd(), 'screenshots-reference/05.10.26/FILE 2026-10-25 14:36:48.mp4')
+  ];
+
+  let videoFound = '';
+  for (const vp of videoPaths) {
+    if (fs.existsSync(vp)) {
+      videoFound = vp;
+      break;
+    }
+  }
+
+  try {
+    if (videoFound) {
+      const videoBuffer = fs.readFileSync(videoFound);
+      await botInstance.api.sendVideo(telegramId, videoBuffer as any, {
+        caption,
+        parse_mode: 'HTML'
+      });
+      return true;
+    } else {
+      await botInstance.api.sendMessage(telegramId, caption, { parse_mode: 'HTML' });
+      return true;
+    }
+  } catch (err) {
+    console.warn('Error sending promo video:', err);
+    try {
+      await botInstance.api.sendMessage(telegramId, caption, { parse_mode: 'HTML' });
+      return true;
+    } catch {}
+    return false;
+  }
+}
+
+/**
+ * Notify User of Payment Confirmation
+ */
+export async function notifyUserPaymentConfirmed(telegramId: string, eventTitle: string, eventDate: string) {
+  if (!botInstance || !telegramId) return;
+  try {
+    await botInstance.api.sendMessage(
+      telegramId,
+      `✅ <b>Ваша оплата подтверждена!</b>\n\n` +
+      `Вы в официальном списке участников на <b>${eventDate}</b> (${eventTitle}).\n\n` +
+      `Ждем вас с отличным настроением! До встречи на Банном Пикнике! 🔥`,
+      { parse_mode: 'HTML' }
+    );
+  } catch (err) {
+    console.warn('Could not send confirmation push to user:', err);
+  }
+}
+
+/**
+ * Broadcast Message to a List of Telegram IDs
+ */
+export async function broadcastToRecipients(
+  recipientTgIds: string[],
+  text: string,
+  mediaBuffer?: Buffer,
+  mediaType?: 'photo' | 'video'
+): Promise<{ total: number; sent: number; failed: number }> {
+  if (!botInstance) return { total: 0, sent: 0, failed: 0 };
+  let sent = 0;
+  let failed = 0;
+
+  for (const tgId of recipientTgIds) {
+    try {
+      if (mediaBuffer && mediaType === 'video') {
+        await botInstance.api.sendVideo(tgId, mediaBuffer as any, { caption: text, parse_mode: 'HTML' });
+      } else if (mediaBuffer && mediaType === 'photo') {
+        await botInstance.api.sendPhoto(tgId, mediaBuffer as any, { caption: text, parse_mode: 'HTML' });
+      } else {
+        await botInstance.api.sendMessage(tgId, text, { parse_mode: 'HTML' });
+      }
+      sent++;
+      await new Promise(r => setTimeout(r, 60));
+    } catch (e) {
+      failed++;
+    }
+  }
+
+  return { total: recipientTgIds.length, sent, failed };
 }
