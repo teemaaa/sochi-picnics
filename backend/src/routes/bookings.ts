@@ -152,14 +152,18 @@ bookingsRouter.post('/create', async (req, res) => {
     }
 
     // Send push with receipt to Admins in Telegram
-    sendReceiptToAdmins(
-      bookingId,
-      user.full_name,
-      user.contact || `@${user.username || 'user'}`,
-      event.date,
-      event.price_rub || 5000,
-      receiptUrl
-    ).catch(e => console.error('Failed to notify admins of receipt:', e));
+    try {
+      sendReceiptToAdmins(
+        bookingId,
+        user.full_name,
+        user.contact || `@${user.username || 'user'}`,
+        event.date,
+        event.price_rub || 990,
+        receiptUrl
+      ).catch(e => console.error('Failed to notify admins of receipt in promise:', e));
+    } catch (pushErr) {
+      console.error('Failed to dispatch sendReceiptToAdmins:', pushErr);
+    }
 
     const booking = db.prepare('SELECT * FROM bookings WHERE id = ?').get(bookingId);
     return res.json({

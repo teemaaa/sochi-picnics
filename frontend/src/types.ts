@@ -92,7 +92,7 @@ export interface BookingAdminItem {
   event_price: number;
   payment_method: string;
   receipt_url: string | null;
-  status: 'pending_verification' | 'confirmed' | 'rejected';
+  status: 'pending_verification' | 'pending' | 'confirmed' | 'rejected';
   created_at: string;
 }
 

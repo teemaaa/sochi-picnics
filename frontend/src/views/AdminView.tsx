@@ -16,6 +16,7 @@ interface Props {
 
 export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
   const [tab, setTab] = useState<'bookings' | 'raffle' | 'referrals' | 'events' | 'users' | 'broadcast' | 'crm_folders'>('bookings');
+  const [paymentsSubTab, setPaymentsSubTab] = useState<'pending' | 'confirmed'>('pending');
   const [bookings, setBookings] = useState<BookingAdminItem[]>([]);
   const [events, setEvents] = useState<any[]>([]);
   const [usersList, setUsersList] = useState<User[]>([]);
@@ -359,13 +360,22 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
       <div className="flex rounded-xl bg-black/40 p-1 border border-white/5 gap-1 overflow-x-auto">
         <button
           onClick={() => setTab('bookings')}
-          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all flex items-center justify-center gap-1.5 ${
             tab === 'bookings'
               ? 'bg-[#D4AF37] text-black shadow-md'
               : 'text-neutral-400 hover:text-white'
           }`}
         >
-          Оплаты ({bookings.filter(b => b.status === 'pending_verification').length})
+          <span>Оплаты</span>
+          {bookings.filter(b => b.status === 'pending_verification' || b.status === 'pending').length > 0 ? (
+            <span className="px-1.5 py-0.2 rounded-full bg-red-600 text-white text-[9px] font-black animate-pulse">
+              {bookings.filter(b => b.status === 'pending_verification' || b.status === 'pending').length}
+            </span>
+          ) : (
+            <span className="text-[10px] text-neutral-400 font-normal">
+              ({bookings.filter(b => b.status === 'confirmed').length})
+            </span>
+          )}
         </button>
         <button
           onClick={() => setTab('broadcast')}
@@ -430,120 +440,259 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
       </div>
 
       {/* TAB 1: BOOKINGS & RECEIPTS */}
-      {tab === 'bookings' && (
-        <div className="space-y-3">
-          {bookings.length === 0 ? (
-            <div className="p-8 text-center text-xs text-neutral-400">
-              Заявок на оплату пока нет.
-            </div>
-          ) : (
-            bookings.map(b => (
-              <div
-                key={b.id}
-                className={`p-4 rounded-2xl border space-y-3 shadow-lg ${
-                  b.status === 'pending_verification'
-                    ? 'bg-[#1C1F26] border-amber-500/50'
-                    : 'bg-[#14161A] border-white/5 opacity-80'
+      {tab === 'bookings' && (() => {
+        const pendingBookings = bookings.filter(b => b.status === 'pending_verification' || b.status === 'pending');
+        const confirmedBookings = bookings.filter(b => b.status === 'confirmed');
+
+        return (
+          <div className="space-y-3">
+            {/* Sub-tabs: ⏳ Ожидают проверки vs ✅ Подтвержденные */}
+            <div className="flex gap-2 p-1.5 bg-black/50 rounded-2xl border border-white/10 mb-3">
+              <button
+                type="button"
+                onClick={() => setPaymentsSubTab('pending')}
+                className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                  paymentsSubTab === 'pending'
+                    ? 'bg-amber-500 text-black shadow-lg shadow-amber-500/20 font-black'
+                    : 'text-neutral-400 hover:text-white bg-transparent'
                 }`}
               >
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    {b.avatar_url && !b.avatar_url.includes('unsplash') ? (
-                      <img
-                        src={b.avatar_url}
-                        alt={b.user_name}
-                        className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
-                      />
-                    ) : (
-                      <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-sm text-[#F3E5AB]">
-                        {b.user_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                <span>⏳ Ожидают проверки</span>
+                {pendingBookings.length > 0 ? (
+                  <span className="px-2 py-0.5 rounded-full bg-red-600 text-white text-[10px] font-black animate-pulse">
+                    {pendingBookings.length}
+                  </span>
+                ) : (
+                  <span className="text-[10px] opacity-60">(0)</span>
+                )}
+              </button>
+              <button
+                type="button"
+                onClick={() => setPaymentsSubTab('confirmed')}
+                className={`flex-1 py-2.5 px-3 rounded-xl text-xs font-bold transition-all flex items-center justify-center gap-2 cursor-pointer ${
+                  paymentsSubTab === 'confirmed'
+                    ? 'bg-emerald-600 text-white shadow-lg shadow-emerald-600/20 font-black'
+                    : 'text-neutral-400 hover:text-white bg-transparent'
+                }`}
+              >
+                <span>✅ Подтвержденные</span>
+                <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold">
+                  {confirmedBookings.length}
+                </span>
+              </button>
+            </div>
+
+            {/* Sub-tab 1: Pending Verification */}
+            {paymentsSubTab === 'pending' && (
+              pendingBookings.length === 0 ? (
+                <div className="p-8 text-center rounded-2xl bg-[#14161A] border border-white/5 space-y-3">
+                  <div className="w-12 h-12 rounded-full bg-emerald-500/20 border border-emerald-500/40 text-emerald-400 mx-auto flex items-center justify-center">
+                    <Check className="w-6 h-6" />
+                  </div>
+                  <div className="text-sm font-bold text-white">Все оплаты проверены!</div>
+                  <p className="text-xs text-neutral-400 max-w-xs mx-auto">
+                    Новых чеков, ожидающих проверки администратора, сейчас нет.
+                  </p>
+                  {confirmedBookings.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setPaymentsSubTab('confirmed')}
+                      className="mt-2 py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-[#D4AF37] text-xs font-bold border border-[#D4AF37]/30 transition-all cursor-pointer"
+                    >
+                      Посмотреть подтвержденные оплаты ({confirmedBookings.length}) ➡️
+                    </button>
+                  )}
+                </div>
+              ) : (
+                pendingBookings.map(b => (
+                  <div
+                    key={b.id}
+                    className="p-4 rounded-2xl border space-y-3 shadow-lg bg-[#1C1F26] border-amber-500/50"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        {b.avatar_url && !b.avatar_url.includes('unsplash') ? (
+                          <img
+                            src={b.avatar_url}
+                            alt={b.user_name}
+                            className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-sm text-[#F3E5AB]">
+                            {b.user_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                          </div>
+                        )}
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            {b.user_name}
+                          </div>
+                          <div className="text-[11px] text-neutral-400">
+                            {b.user_contact || `@${b.user_username || 'user'}`}
+                          </div>
+                        </div>
+                      </div>
+
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse">
+                        На проверке
+                      </span>
+                    </div>
+
+                    <div className="p-2.5 rounded-xl bg-black/40 text-xs text-neutral-300 space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Событие:</span>
+                        <span className="font-semibold text-white">{b.event_title}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Дата пикника:</span>
+                        <span>{b.event_date}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Сумма:</span>
+                        <span className="text-white font-bold">{b.event_price || 990} ₽</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Способ:</span>
+                        <span className="text-[#D4AF37] font-semibold">
+                          {b.payment_method === 'bonus_1000'
+                            ? '1 000 бонусов (Бесплатно)'
+                            : b.payment_method === 'raffle_winner'
+                            ? '🎁 Победитель розыгрыша'
+                            : 'Перевод СБП'}
+                        </span>
+                      </div>
+                      {b.created_at && (
+                        <div className="flex justify-between text-[10px] text-neutral-500 pt-0.5">
+                          <span>Отправлен:</span>
+                          <span>{new Date(b.created_at).toLocaleString('ru-RU')}</span>
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Receipt Preview */}
+                    {b.receipt_url && (
+                      <div>
+                        <button
+                          onClick={() => setSelectedReceipt(b.receipt_url)}
+                          className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-sky-400 flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Посмотреть прикрепленный чек</span>
+                        </button>
                       </div>
                     )}
-                    <div>
-                      <div className="text-xs font-bold text-white">
-                        {b.user_name}
-                      </div>
-                      <div className="text-[11px] text-neutral-400">
-                        {b.user_contact || `@${b.user_username || 'user'}`}
-                      </div>
+
+                    {/* Actions */}
+                    <div className="flex gap-2 pt-1">
+                      <button
+                        onClick={() => handleReject(b.id)}
+                        className="flex-1 py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                      >
+                        <X className="w-4 h-4" />
+                        <span>Отклонить</span>
+                      </button>
+                      <button
+                        onClick={() => handleApprove(b.id)}
+                        className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg cursor-pointer"
+                      >
+                        <Check className="w-4 h-4" />
+                        <span>Подтвердить</span>
+                      </button>
                     </div>
                   </div>
+                ))
+              )
+            )}
 
-                  <span
-                    className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                      b.status === 'confirmed'
-                        ? 'bg-emerald-500/20 text-emerald-400 border border-emerald-500/30'
-                        : b.status === 'pending_verification'
-                        ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40 animate-pulse'
-                        : 'bg-red-500/20 text-red-400'
-                    }`}
+            {/* Sub-tab 2: Confirmed Bookings */}
+            {paymentsSubTab === 'confirmed' && (
+              confirmedBookings.length === 0 ? (
+                <div className="p-8 text-center rounded-2xl bg-[#14161A] border border-white/5 text-xs text-neutral-400">
+                  Подтвержденных оплат пока нет.
+                </div>
+              ) : (
+                confirmedBookings.map(b => (
+                  <div
+                    key={b.id}
+                    className="p-4 rounded-2xl border space-y-3 shadow-lg bg-[#14161A] border-white/5 hover:border-white/10 transition-colors"
                   >
-                    {b.status === 'confirmed'
-                      ? 'Подтверждено'
-                      : b.status === 'pending_verification'
-                      ? 'На проверке'
-                      : 'Отклонено'}
-                  </span>
-                </div>
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="flex items-center gap-2.5">
+                        {b.avatar_url && !b.avatar_url.includes('unsplash') ? (
+                          <img
+                            src={b.avatar_url}
+                            alt={b.user_name}
+                            className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
+                          />
+                        ) : (
+                          <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-sm text-[#F3E5AB]">
+                            {b.user_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                          </div>
+                        )}
+                        <div>
+                          <div className="text-xs font-bold text-white">
+                            {b.user_name}
+                          </div>
+                          <div className="text-[11px] text-neutral-400">
+                            {b.user_contact || `@${b.user_username || 'user'}`}
+                          </div>
+                        </div>
+                      </div>
 
-                <div className="p-2.5 rounded-xl bg-black/40 text-xs text-neutral-300 space-y-1">
-                  <div className="flex justify-between">
-                    <span className="text-neutral-400">Событие:</span>
-                    <span className="font-semibold text-white">{b.event_title}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-neutral-400">Дата:</span>
-                    <span>{b.event_date}</span>
-                  </div>
-                  <div className="flex justify-between">
-                    <span className="text-neutral-400">Способ:</span>
-                    <span className="text-[#D4AF37] font-semibold">
-                      {b.payment_method === 'bonus_1000'
-                        ? '1 000 бонусов (Бесплатно)'
-                        : b.payment_method === 'raffle_winner'
-                        ? '🎁 Победитель розыгрыша'
-                        : 'Перевод СБП'}
-                    </span>
-                  </div>
-                </div>
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+                        ✅ Подтверждено
+                      </span>
+                    </div>
 
-                {/* Receipt Preview */}
-                {b.receipt_url && (
-                  <div>
-                    <button
-                      onClick={() => setSelectedReceipt(b.receipt_url)}
-                      className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-sky-400 flex items-center justify-center gap-1.5 border border-white/10"
-                    >
-                      <Eye className="w-3.5 h-3.5" />
-                      <span>Посмотреть прикрепленный чек</span>
-                    </button>
-                  </div>
-                )}
+                    <div className="p-2.5 rounded-xl bg-black/40 text-xs text-neutral-300 space-y-1">
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Событие:</span>
+                        <span className="font-semibold text-white">{b.event_title}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Дата пикника:</span>
+                        <span>{b.event_date}</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Сумма:</span>
+                        <span className="text-white font-bold">{b.event_price || 990} ₽</span>
+                      </div>
+                      <div className="flex justify-between">
+                        <span className="text-neutral-400">Способ:</span>
+                        <span className="text-[#D4AF37] font-semibold">
+                          {b.payment_method === 'bonus_1000'
+                            ? '1 000 бонусов (Бесплатно)'
+                            : b.payment_method === 'raffle_winner'
+                            ? '🎁 Победитель розыгрыша'
+                            : 'Перевод СБП'}
+                        </span>
+                      </div>
+                      {b.created_at && (
+                        <div className="flex justify-between text-[10px] text-neutral-500 pt-0.5">
+                          <span>Дата бронирования:</span>
+                          <span>{new Date(b.created_at).toLocaleString('ru-RU')}</span>
+                        </div>
+                      )}
+                    </div>
 
-                {/* Actions */}
-                {b.status === 'pending_verification' && (
-                  <div className="flex gap-2 pt-1">
-                    <button
-                      onClick={() => handleReject(b.id)}
-                      className="flex-1 py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-300 text-xs font-bold flex items-center justify-center gap-1.5"
-                    >
-                      <X className="w-4 h-4" />
-                      <span>Отклонить</span>
-                    </button>
-                    <button
-                      onClick={() => handleApprove(b.id)}
-                      className="flex-1 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-lg"
-                    >
-                      <Check className="w-4 h-4" />
-                      <span>Подтвердить</span>
-                    </button>
+                    {/* Receipt Preview */}
+                    {b.receipt_url && (
+                      <div>
+                        <button
+                          onClick={() => setSelectedReceipt(b.receipt_url)}
+                          className="w-full py-2 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-xs text-sky-400 flex items-center justify-center gap-1.5 border border-white/10 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>Посмотреть прикрепленный чек</span>
+                        </button>
+                      </div>
+                    )}
                   </div>
-                )}
-              </div>
-            ))
-          )}
-        </div>
-      )}
+                ))
+              )
+            )}
+          </div>
+        );
+      })()}
 
       {/* TAB 2: RAFFLE DRUM (Пункт 4) */}
       {tab === 'raffle' && (

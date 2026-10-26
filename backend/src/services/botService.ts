@@ -1,4 +1,4 @@
-import { Bot, InlineKeyboard } from 'grammy';
+import { Bot, InlineKeyboard, InputFile } from 'grammy';
 import { db } from '../db/database.js';
 import path from 'path';
 import fs from 'fs';
@@ -337,22 +337,48 @@ export async function sendReceiptToAdmins(
   priceRub: number,
   receiptUrl: string
 ) {
-  if (!botInstance) return;
+  if (!botInstance) {
+    console.warn('⚠️ Telegram bot instance is not initialized, cannot send receipt notification');
+    return;
+  }
 
-  const adminUsers = db.prepare(`
-    SELECT telegram_id, username FROM users WHERE role = 'admin' AND telegram_id IS NOT NULL
-  `).all() as any[];
+  const adminUsernames = (process.env.ADMIN_USERNAMES || 'Olegkabakov,Backwood_Blunts,alexander_b')
+    .split(',')
+    .map(u => u.trim().replace(/^@/, '').toLowerCase())
+    .filter(Boolean);
+
+  // Find all admins: both by role = 'admin' AND by username list
+  const placeholders = adminUsernames.map(() => '?').join(',');
+  const query = `
+    SELECT DISTINCT telegram_id, username, full_name 
+    FROM users 
+    WHERE telegram_id IS NOT NULL 
+      AND (
+        role = 'admin' 
+        ${adminUsernames.length > 0 ? `OR LOWER(REPLACE(COALESCE(username, ''), '@', '')) IN (${placeholders})` : ''}
+      )
+  `;
+  const adminUsers = db.prepare(query).all(...adminUsernames) as any[];
+
+  if (!adminUsers || adminUsers.length === 0) {
+    console.warn('⚠️ No admin users found with telegram_id to send receipt notification');
+    return;
+  }
+
+  const appUrl = (process.env.APP_URL || process.env.WEBAPP_URL || 'https://pikniki-sochi.bog-distsipliny.ru').replace(/\/$/, '');
+  const receiptFullUrl = receiptUrl.startsWith('http') ? receiptUrl : `${appUrl}${receiptUrl.startsWith('/') ? '' : '/'}${receiptUrl}`;
 
   const caption =
     `🔔 <b>НОВАЯ ОПЛАТА ПО СБП НА ПРОВЕРКУ!</b>\n\n` +
     `👤 <b>Участник:</b> ${residentName} (${residentContact})\n` +
     `📅 <b>Дата пикника:</b> ${eventDate}\n` +
     `💰 <b>Сумма:</b> ${priceRub.toLocaleString('ru-RU')} ₽\n` +
-    `🆔 <b>Заявка:</b> #${bookingId}\n\n` +
+    `🆔 <b>Заявка:</b> #${bookingId}\n` +
+    `📎 <a href="${receiptFullUrl}">Открыть чек / квитанцию</a>\n\n` +
     `Проверьте квитанцию и подтвердите участие:`;
 
   const keyboard = new InlineKeyboard()
-    .text('✅ Подтвердить оплату', `approve_booking_${bookingId}`)
+    .text(`✅ Подтвердить ID ${bookingId}`, `approve_booking_${bookingId}`)
     .text('❌ Отклонить', `reject_booking_${bookingId}`);
 
   for (const admin of adminUsers) {
@@ -364,12 +390,9 @@ export async function sendReceiptToAdmins(
           reply_markup: keyboard,
         });
       } else {
-        // Local file
         const fullPath = path.resolve(process.cwd(), receiptUrl.replace(/^\//, ''));
         if (fs.existsSync(fullPath)) {
-          // Send via buffer
-          const fileBuffer = fs.readFileSync(fullPath);
-          await botInstance.api.sendPhoto(admin.telegram_id, fileBuffer as any, {
+          await botInstance.api.sendPhoto(admin.telegram_id, new InputFile(fullPath), {
             caption,
             parse_mode: 'HTML',
             reply_markup: keyboard,
@@ -381,8 +404,18 @@ export async function sendReceiptToAdmins(
           });
         }
       }
-    } catch (e) {
-      console.warn(`Could not send receipt notification to admin ${admin.username}:`, e);
+      console.log(`✅ Sent receipt notification for booking #${bookingId} to admin @${admin.username || admin.telegram_id}`);
+    } catch (photoErr) {
+      console.warn(`Could not send photo to admin ${admin.telegram_id} (@${admin.username}), attempting text fallback:`, photoErr);
+      try {
+        await botInstance.api.sendMessage(admin.telegram_id, caption, {
+          parse_mode: 'HTML',
+          reply_markup: keyboard,
+        });
+        console.log(`✅ Sent fallback text receipt notification to admin @${admin.username || admin.telegram_id}`);
+      } catch (textErr) {
+        console.error(`Failed completely to send receipt notification to admin ${admin.telegram_id}:`, textErr);
+      }
     }
   }
 }

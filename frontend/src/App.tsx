@@ -107,6 +107,19 @@ export const App: React.FC = () => {
     initApp();
   }, []);
 
+  const mainContentRef = React.useRef<HTMLElement>(null);
+
+  // Auto scroll to top on tab switch or modal change
+  useEffect(() => {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+    document.documentElement.scrollTop = 0;
+    document.body.scrollTop = 0;
+    if (mainContentRef.current) {
+      mainContentRef.current.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+      mainContentRef.current.scrollTop = 0;
+    }
+  }, [activeTab, selectedResidentCard, showWebAuth]);
+
   const handleUserUpdated = (updatedUser: User) => {
     setUser(updatedUser);
     localStorage.setItem('picnics_user', JSON.stringify(updatedUser));
@@ -176,7 +189,7 @@ export const App: React.FC = () => {
         </header>
 
         {/* Main Content Area */}
-        <main className="flex-1 overflow-y-auto">
+        <main ref={mainContentRef} className="flex-1 overflow-y-auto">
           {activeTab === 'picnic' && user && (
             <PicnicView 
               user={user} 

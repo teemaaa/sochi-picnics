@@ -42,12 +42,16 @@ adminRouter.use(requireAdmin);
 adminRouter.get('/bookings', (_req, res) => {
   const bookings = db.prepare(`
     SELECT b.id, b.event_id, b.user_id, b.payment_method, b.receipt_url, b.status, b.created_at,
-           u.full_name as user_name, u.contact as user_contact, u.username as user_username, u.avatar_url,
-           e.title as event_title, e.date as event_date, e.price_rub as event_price
+           COALESCE(u.full_name, 'Пользователь #' || b.user_id) as user_name,
+           COALESCE(u.contact, '@' || COALESCE(u.username, 'user')) as user_contact,
+           u.username as user_username, u.avatar_url,
+           COALESCE(e.title, 'Банный Нетворкинг') as event_title,
+           COALESCE(e.date, '—') as event_date,
+           COALESCE(e.price_rub, 990) as event_price
     FROM bookings b
-    JOIN users u ON b.user_id = u.id
-    JOIN events e ON b.event_id = e.id
-    ORDER BY CASE WHEN b.status = 'pending_verification' THEN 0 ELSE 1 END, b.created_at DESC
+    LEFT JOIN users u ON b.user_id = u.id
+    LEFT JOIN events e ON b.event_id = e.id
+    ORDER BY CASE WHEN b.status IN ('pending_verification', 'pending') THEN 0 ELSE 1 END, b.created_at DESC
   `).all();
 
   return res.json({ bookings });
@@ -411,7 +415,7 @@ adminRouter.get('/referrals-stats', (_req, res) => {
  */
 adminRouter.get('/pending-count', (_req, res) => {
   const result = db.prepare(`
-    SELECT count(*) as count FROM bookings WHERE status = 'pending_verification'
+    SELECT count(*) as count FROM bookings WHERE status IN ('pending_verification', 'pending')
   `).get() as any;
   return res.json({ count: result?.count || 0 });
 });
