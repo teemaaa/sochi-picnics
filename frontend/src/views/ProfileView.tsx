@@ -479,7 +479,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
           <div className="flex items-center gap-2">
             <Gift className="w-5 h-5 text-[#D4AF37]" />
             <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-              🎁 РЕФЕРАЛЬНАЯ СИСТЕМА (+100 БОНУСОВ)
+              РЕФЕРАЛЬНАЯ СИСТЕМА (+100 БОНУСОВ)
             </h3>
           </div>
           <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/30">
@@ -540,24 +540,6 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
               {copiedWeb ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
             </button>
           </div>
-        </div>
-
-        {/* Task #98: Promo Video button */}
-        <div className="pt-1">
-          <button
-            type="button"
-            onClick={handleSendPromoVideo}
-            disabled={sendingVideo}
-            className="w-full py-2.5 px-3 rounded-xl bg-gradient-to-r from-purple-900/60 to-indigo-900/60 border border-purple-500/40 text-purple-200 text-xs font-bold flex items-center justify-center gap-2 hover:bg-purple-900/80 transition-all cursor-pointer"
-          >
-            <Video className="w-4 h-4 text-purple-400" />
-            <span>{sendingVideo ? 'Отправляем видео в бот...' : '🎬 Получить промо-видео с моей ссылкой в бот'}</span>
-          </button>
-          {videoSuccess && (
-            <div className="mt-2 text-center text-xs font-bold text-emerald-400 animate-fade-in">
-              {videoSuccess}
-            </div>
-          )}
         </div>
 
         {/* Task #100: Large Golden ПОДЕЛИТЬСЯ Button */}

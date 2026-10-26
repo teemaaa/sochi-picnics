@@ -139,8 +139,8 @@ export const App: React.FC = () => {
               <span className="text-sm font-black tracking-wider text-white block leading-none">
                 ПИКНИКИ СОЧИ
               </span>
-              <span className="text-[9px] text-[#D4AF37] font-semibold tracking-tight block mt-0.5 truncate max-w-[190px] sm:max-w-none">
-                Сообщество предпринимателей и активных людей Сочи
+              <span className="text-[9px] text-[#D4AF37] font-semibold tracking-wider block mt-0.5 uppercase">
+                КЛУБНЫЙ НЕТВОРКИНГ
               </span>
             </div>
           </div>

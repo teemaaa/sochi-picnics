@@ -33,7 +33,7 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
       setLoading(true);
       const res = await api.getResidents(query, onlyCars, onlyPodcast, folderId);
       if (res.residents) {
-        setResidents(res.residents.filter((r: User) => Boolean(r.onboarding_completed)));
+        setResidents(res.residents);
       }
     } catch (err) {
       console.error('Failed to load residents:', err);
@@ -201,8 +201,8 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
               : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-purple-500/50 hover:text-white'
           }`}
         >
-          <Mic className="w-3 h-3" />
-          <span>🎙 Подкаст / Интервью</span>
+          <Mic className="w-3.5 h-3.5 text-purple-400" />
+          <span>Подкаст / Интервью</span>
         </button>
 
         {/* Task #99 Part 2: Folder selector if user has folders */}
@@ -296,7 +296,7 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
                         {Boolean(res.ready_for_podcast) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-purple-500/20 text-purple-300 border border-purple-500/40 flex items-center gap-1 shadow-sm">
                             <Mic className="w-2.5 h-2.5" />
-                            🎙 Подкаст
+                            <span>Подкаст</span>
                           </span>
                         ) : null}
 

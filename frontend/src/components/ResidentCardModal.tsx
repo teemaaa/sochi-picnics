@@ -146,7 +146,7 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
           {Boolean(resident.ready_for_podcast) ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-purple-500/20 text-purple-300 border border-purple-500/40 shadow-sm flex items-center gap-1">
               <Mic className="w-3 h-3" />
-              🎙 Подкаст / Интервью
+              <span>Подкаст / Интервью</span>
             </span>
           ) : null}
 

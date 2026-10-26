@@ -319,17 +319,17 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
           </p>
 
           <div className="grid grid-cols-3 gap-2 pt-1 text-[11px]">
-            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-center items-center h-full min-h-[56px]">
-              <span className="block text-[#D4AF37] font-bold">5 часов</span>
-              <span className="text-neutral-400 text-[10px] mt-0.5">Мощная перезагрузка</span>
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-start items-center pt-3 pb-3 h-full">
+              <span className="block text-[#D4AF37] font-bold leading-tight">5 часов</span>
+              <span className="text-neutral-400 text-[10px] mt-1 leading-tight">Мощная<br />перезагрузка</span>
             </div>
-            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-center items-center h-full min-h-[56px]">
-              <span className="block text-[#D4AF37] font-bold">40 человек</span>
-              <span className="text-neutral-400 text-[10px] mt-0.5">Своё окружение</span>
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-start items-center pt-3 pb-3 h-full">
+              <span className="block text-[#D4AF37] font-bold leading-tight">40 человек</span>
+              <span className="text-neutral-400 text-[10px] mt-1 leading-tight">Своё<br />окружение</span>
             </div>
-            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-center items-center h-full min-h-[56px]">
-              <span className="block text-[#D4AF37] font-bold">Розыгрыш</span>
-              <span className="text-neutral-400 text-[10px] mt-0.5">Баня Бесплатно</span>
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-center flex flex-col justify-start items-center pt-3 pb-3 h-full">
+              <span className="block text-[#D4AF37] font-bold leading-tight">Розыгрыш</span>
+              <span className="text-neutral-400 text-[10px] mt-1 leading-tight">Баня<br />бесплатно</span>
             </div>
           </div>
 
