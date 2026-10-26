@@ -279,7 +279,7 @@ export const App: React.FC = () => {
         )}
 
         {/* Modal: Mandatory Onboarding (strict 6-field questionnaire) */}
-        {user && user.onboarding_completed === 0 && (
+        {user && (!user.onboarding_completed || user.onboarding_completed === 0 || !user.niche?.trim() || !user.requests?.trim() || !user.offers?.trim()) && (
           <OnboardingModal
             user={user}
             onCompleted={handleUserUpdated}

@@ -293,11 +293,17 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
                 >
                   <div className="flex items-start justify-between">
                     <div className="flex items-center gap-3">
-                      <img
-                        src={rev.author_avatar || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=120&q=80'}
-                        alt={rev.author_name}
-                        className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
-                      />
+                      {rev.author_avatar && !rev.author_avatar.includes('unsplash') ? (
+                        <img
+                          src={rev.author_avatar}
+                          alt={rev.author_name}
+                          className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-sm text-[#F3E5AB]">
+                          {rev.author_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                        </div>
+                      )}
                       <div>
                         <div className="text-xs font-bold text-white flex items-center gap-1.5">
                           <span>{rev.author_name}</span>

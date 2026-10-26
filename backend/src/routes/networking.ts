@@ -19,7 +19,10 @@ networkingRouter.get('/residents', (req, res) => {
            bonus_balance, status_1, status_2, status_3,
            attendance_streak, total_attended_baths, role, onboarding_completed, created_at
     FROM users 
-    WHERE (full_name IS NOT NULL AND length(trim(full_name)) > 0)
+    WHERE onboarding_completed = 1 
+      AND TRIM(COALESCE(requests, '')) != '' 
+      AND TRIM(COALESCE(offers, '')) != ''
+      AND full_name != 'Администратор'
   `;
 
   let params: any[] = [];

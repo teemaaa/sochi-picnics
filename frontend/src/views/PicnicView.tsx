@@ -371,11 +371,17 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
                   className="flex items-center justify-between p-2.5 rounded-xl bg-[#181B20]/90 border border-white/5 hover:border-[#D4AF37]/30 transition-all"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
-                    <img
-                      src={att.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80'}
-                      alt={att.full_name}
-                      className="w-9 h-9 rounded-full object-cover border border-[#D4AF37]/40 shrink-0"
-                    />
+                    {att.avatar_url && !att.avatar_url.includes('unsplash') ? (
+                      <img
+                        src={att.avatar_url}
+                        alt={att.full_name}
+                        className="w-9 h-9 rounded-full object-cover border border-[#D4AF37]/40 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-gradient-to-tr from-[#14161A] via-[#1F232B] to-[#2A2E39] border border-[#D4AF37]/50 flex items-center justify-center font-black text-xs text-[#F3E5AB] shrink-0">
+                        {att.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-xs font-bold text-white truncate">

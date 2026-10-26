@@ -9,10 +9,11 @@ interface Props {
 }
 
 export const OnboardingModal: React.FC<Props> = ({ user, onCompleted }) => {
-  const isNew = !user.onboarding_completed;
+  const isNew = !user.onboarding_completed || !user.requests?.trim() || !user.offers?.trim();
+  const cleanNiche = (user.niche && user.niche !== 'Резидент клуба' && user.niche !== 'Резидент' && user.niche !== 'Гость Клуба') ? user.niche : '';
   const [firstName, setFirstName] = useState(user.first_name || user.full_name?.split(' ')[0] || '');
   const [lastName, setLastName] = useState(user.last_name || user.full_name?.split(' ').slice(1).join(' ') || '');
-  const [niche, setNiche] = useState(isNew ? '' : (user.niche || ''));
+  const [niche, setNiche] = useState(isNew ? '' : cleanNiche);
   const [requests, setRequests] = useState(isNew ? '' : (user.requests || ''));
   const [offers, setOffers] = useState(isNew ? '' : (user.offers || ''));
   const [contact, setContact] = useState(user.contact || (user.username ? `@${user.username}` : ''));

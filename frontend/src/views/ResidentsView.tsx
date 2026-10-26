@@ -33,7 +33,7 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
       setLoading(true);
       const res = await api.getResidents(query, onlyCars, onlyPodcast, folderId);
       if (res.residents) {
-        setResidents(res.residents);
+        setResidents(res.residents.filter((r: User) => Boolean(r.requests?.trim() && r.offers?.trim() && r.full_name !== 'Администратор')));
       }
     } catch (err) {
       console.error('Failed to load residents:', err);
@@ -254,11 +254,17 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
                 {/* Top: Avatar, Name, Statuses, Badges */}
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3 min-w-0">
-                    <img
-                      src={res.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=200&q=80'}
-                      alt={res.full_name}
-                      className="w-12 h-12 rounded-full object-cover border-2 border-[#D4AF37]/40 shrink-0 shadow-md"
-                    />
+                    {res.avatar_url && !res.avatar_url.includes('unsplash') ? (
+                      <img
+                        src={res.avatar_url}
+                        alt={res.full_name}
+                        className="w-12 h-12 rounded-full object-cover border-2 border-[#D4AF37]/40 shrink-0 shadow-md"
+                      />
+                    ) : (
+                      <div className="w-12 h-12 rounded-full bg-gradient-to-tr from-[#14161A] via-[#1F232B] to-[#2A2E39] border-2 border-[#D4AF37]/60 flex items-center justify-center font-black text-base text-[#F3E5AB] shadow-md shrink-0">
+                        {res.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                      </div>
+                    )}
                     <div className="min-w-0">
                       <div className="flex items-center gap-1.5 flex-wrap">
                         <h3 className="text-sm font-bold text-white truncate">

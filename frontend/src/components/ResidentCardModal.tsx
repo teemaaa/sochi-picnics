@@ -94,11 +94,17 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
 
         {/* Avatar & Name */}
         <div className="flex items-center gap-3.5">
-          <img
-            src={resident.avatar_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=200&q=80'}
-            alt={resident.full_name}
-            className="w-16 h-16 rounded-2xl object-cover border-2 border-[#D4AF37] shadow-lg shrink-0"
-          />
+          {resident.avatar_url && !resident.avatar_url.includes('unsplash') ? (
+            <img
+              src={resident.avatar_url}
+              alt={resident.full_name}
+              className="w-16 h-16 rounded-2xl object-cover border-2 border-[#D4AF37] shadow-lg shrink-0"
+            />
+          ) : (
+            <div className="w-16 h-16 rounded-2xl bg-gradient-to-tr from-[#14161A] via-[#1F232B] to-[#2A2E39] border-2 border-[#D4AF37] flex items-center justify-center font-black text-xl text-[#F3E5AB] shadow-lg shrink-0">
+              {resident.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+            </div>
+          )}
           <div className="min-w-0">
             <h3 className="text-lg font-black text-white truncate">
               {resident.full_name}

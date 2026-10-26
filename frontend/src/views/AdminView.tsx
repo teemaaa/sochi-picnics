@@ -448,11 +448,17 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
               >
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-2.5">
-                    <img
-                      src={b.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'}
-                      alt={b.user_name}
-                      className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
-                    />
+                    {b.avatar_url && !b.avatar_url.includes('unsplash') ? (
+                      <img
+                        src={b.avatar_url}
+                        alt={b.user_name}
+                        className="w-10 h-10 rounded-full object-cover border border-[#D4AF37]/30"
+                      />
+                    ) : (
+                      <div className="w-10 h-10 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-sm text-[#F3E5AB]">
+                        {b.user_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                      </div>
+                    )}
                     <div>
                       <div className="text-xs font-bold text-white">
                         {b.user_name}
@@ -687,11 +693,17 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                         className="p-3 flex items-center justify-between cursor-pointer hover:bg-white/5 transition-colors"
                       >
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <img
-                            src={inviter.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=150&q=80'}
-                            alt={inviter.full_name}
-                            className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
-                          />
+                          {inviter.avatar_url && !inviter.avatar_url.includes('unsplash') ? (
+                            <img
+                              src={inviter.avatar_url}
+                              alt={inviter.full_name}
+                              className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
+                            />
+                          ) : (
+                            <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-xs text-[#F3E5AB] shrink-0">
+                              {inviter.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                            </div>
+                          )}
                           <div className="min-w-0">
                             <div className="text-xs font-bold text-white truncate">
                               {inviter.full_name}
@@ -726,11 +738,17 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                                 className="p-2.5 rounded-xl bg-[#14161A] border border-white/5 flex items-center justify-between text-xs"
                               >
                                 <div className="flex items-center gap-2 min-w-0">
-                                  <img
-                                    src={invitee.avatar_url || 'https://images.unsplash.com/photo-1507003211169-0a1dd7228f2d?auto=format&fit=crop&w=100&q=80'}
-                                    alt={invitee.full_name}
-                                    className="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0"
-                                  />
+                                  {invitee.avatar_url && !invitee.avatar_url.includes('unsplash') ? (
+                                    <img
+                                      src={invitee.avatar_url}
+                                      alt={invitee.full_name}
+                                      className="w-7 h-7 rounded-full object-cover border border-white/10 shrink-0"
+                                    />
+                                  ) : (
+                                    <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-white/20 flex items-center justify-center font-bold text-[10px] text-[#F3E5AB] shrink-0">
+                                      {invitee.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                                    </div>
+                                  )}
                                   <div className="min-w-0">
                                     <div className="font-semibold text-white truncate">
                                       {invitee.full_name}

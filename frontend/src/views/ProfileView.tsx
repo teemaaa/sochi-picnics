@@ -586,11 +586,17 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                     className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/5"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <img
-                        src={ref.avatar_url || 'https://images.unsplash.com/photo-1534528741775-53994a69daeb?auto=format&fit=crop&w=100&q=80'}
-                        alt={ref.full_name}
-                        className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
-                      />
+                      {ref.avatar_url && !ref.avatar_url.includes('unsplash') ? (
+                        <img
+                          src={ref.avatar_url}
+                          alt={ref.full_name}
+                          className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
+                        />
+                      ) : (
+                        <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-xs text-[#F3E5AB] shrink-0">
+                          {ref.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
+                        </div>
+                      )}
                       <div className="min-w-0">
                         <div className="text-xs font-bold text-white truncate">
                           {ref.full_name}
