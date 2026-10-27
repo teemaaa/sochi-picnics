@@ -4,7 +4,7 @@ import { api } from '../services/api';
 import {
   Flame, Gift, Copy, Check, Share2, Users,
   Edit3, Sparkles, QrCode, Settings, AlertCircle,
-  Video, Send, Image as ImageIcon, Plus, Trash2, X, Bell
+  Video, Send, Image as ImageIcon, Plus, Trash2, X, Bell, Trophy
 } from 'lucide-react';
 
 interface Props {
@@ -469,6 +469,159 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
         >
           {notificationsEnabled ? 'ВКЛ' : 'ВЫКЛ'}
         </button>
+      </div>
+
+      {/* ======================================================== */}
+      {/* КЛУБНЫЕ СТАТУСЫ И ПАРТНЕРСКАЯ ПРОГРАММА                */}
+      {/* ======================================================== */}
+      <div className="p-5 rounded-3xl bg-[#181B20] border border-[#D4AF37]/40 space-y-4 shadow-xl">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Trophy className="w-5 h-5 text-[#D4AF37]" />
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              КЛУБНЫЕ СТАТУСЫ И ПАРТНЕРКА
+            </h3>
+          </div>
+          <span className="text-[10px] px-2 py-0.5 rounded-full bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/30 font-bold">
+            {Boolean(user.status_network_master)
+              ? '👑 МАСТЕР СЕТИ'
+              : Boolean(user.status_3)
+              ? '🌟 СТАТУС-3 • ПАРТНЁР'
+              : Boolean(user.status_2)
+              ? '⚡ СТАТУС-2 • АМБАССАДОР'
+              : Boolean(user.status_1)
+              ? '🌿 СТАТУС-1 • ЗАВСЕГДАТАЙ'
+              : '🌱 РЕЗИДЕНТ'}
+          </span>
+        </div>
+
+        <p className="text-xs text-neutral-300 leading-relaxed">
+          Развивайтесь вместе с клубом «Пикники Сочи», открывайте новые статусы и получайте пассивные партнерские бонусы от посещений вашей сети!
+        </p>
+
+        <div className="space-y-2.5">
+          {/* Level 1: Завсегдатай */}
+          <div className={`p-3 rounded-2xl border transition-all ${
+            Boolean(user.status_1)
+              ? 'bg-emerald-950/40 border-emerald-500/40'
+              : 'bg-black/40 border-white/5 opacity-80'
+          }`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-base">🌿</span>
+                <div>
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>СТАТУС-1: Завсегдатай</span>
+                    {Boolean(user.status_1) && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-emerald-500 text-black">
+                        АКТИВЕН
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    Условие: 3 посещения бани подряд
+                  </div>
+                </div>
+              </div>
+              <div className="text-right text-[11px] font-bold text-[#F3E5AB]">
+                {user.total_attended_baths || 0}/3 бань
+              </div>
+            </div>
+          </div>
+
+          {/* Level 2: Амбассадор */}
+          <div className={`p-3 rounded-2xl border transition-all ${
+            Boolean(user.status_2)
+              ? 'bg-amber-950/40 border-amber-500/40'
+              : 'bg-black/40 border-white/5 opacity-80'
+          }`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-base">⚡</span>
+                <div>
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>СТАТУС-2: Амбассадор</span>
+                    {Boolean(user.status_2) && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-amber-500 text-black">
+                        АКТИВЕН
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    Условие: 10+ приглашённых участников
+                  </div>
+                </div>
+              </div>
+              <div className="text-right text-[11px] font-bold text-[#F3E5AB]">
+                {referrals.length}/10 чел
+              </div>
+            </div>
+            <div className="mt-1.5 pt-1.5 border-t border-white/5 text-[10px] text-neutral-300">
+              🎁 <b>Бонус:</b> Бесплатный билет в баню (1 000 PNC бонусов)
+            </div>
+          </div>
+
+          {/* Level 3: Партнёр */}
+          <div className={`p-3 rounded-2xl border transition-all ${
+            Boolean(user.status_3)
+              ? 'bg-[#D4AF37]/15 border-[#D4AF37]/50 shadow-lg shadow-[#D4AF37]/10'
+              : 'bg-black/40 border-white/5 opacity-80'
+          }`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-base">🌟</span>
+                <div>
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>СТАТУС-3: Партнёр клуба</span>
+                    {Boolean(user.status_3) && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-[#D4AF37] text-black">
+                        АКТИВЕН
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    Условие: 100+ приглашённых участников
+                  </div>
+                </div>
+              </div>
+              <div className="text-right text-[11px] font-bold text-[#D4AF37]">
+                {referrals.length}/100 чел
+              </div>
+            </div>
+            <div className="mt-1.5 pt-1.5 border-t border-white/5 text-[10px] text-emerald-300 font-medium">
+              💰 <b>Партнёрский кэшбэк:</b> 5% со всех оплат билетов вашими рефералами 1-го уровня
+            </div>
+          </div>
+
+          {/* Level 4: Мастер Сети */}
+          <div className={`p-3 rounded-2xl border transition-all ${
+            Boolean(user.status_network_master)
+              ? 'bg-purple-950/40 border-purple-500/50 shadow-lg shadow-purple-500/15'
+              : 'bg-black/40 border-white/5 opacity-80'
+          }`}>
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <span className="text-base">👑</span>
+                <div>
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <span>МАСТЕР СЕТИ</span>
+                    {Boolean(user.status_network_master) && (
+                      <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-purple-500 text-white">
+                        АКТИВЕН
+                      </span>
+                    )}
+                  </div>
+                  <div className="text-[10px] text-neutral-400">
+                    Условие: 1 000+ участников во всей структуре (1-й + 2-й уровень)
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div className="mt-1.5 pt-1.5 border-t border-white/5 text-[10px] text-purple-300 font-medium">
+              🚀 <b>Сетевой доход:</b> +2% со всех оплат участников 2-го уровня сети!
+            </div>
+          </div>
+        </div>
       </div>
 
       {/* ======================================================== */}

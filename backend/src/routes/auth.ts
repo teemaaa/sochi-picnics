@@ -3,6 +3,7 @@ import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { getBotUsername } from '../services/botService.js';
 import { syncUserDisciplineGameStatus } from '../services/disciplineGameService.js';
+import { updateUserStatuses } from '../services/bonusService.js';
 
 export const authRouter = Router();
 
@@ -307,12 +308,42 @@ authRouter.post('/me', (req, res) => {
       user.in_discipline_game = inGame ? 1 : 0;
     }).catch(() => {});
 
+    // Track app visit for analytics
+    try {
+      const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+      const ua = req.headers['user-agent'];
+      db.prepare('INSERT INTO app_visits (user_id, ip, user_agent) VALUES (?, ?, ?)').run(
+        user.id,
+        String(ip || ''),
+        String(ua || '')
+      );
+    } catch {}
+
+    // Ensure partner statuses are up to date
+    try {
+      const partnerStats = updateUserStatuses(user.id);
+      user.status_1 = partnerStats.status_1 ? 1 : 0;
+      user.status_2 = partnerStats.status_2 ? 1 : 0;
+      user.status_3 = partnerStats.status_3 ? 1 : 0;
+      user.status_network_master = partnerStats.status_network_master ? 1 : 0;
+    } catch {}
+
     return res.json({
       user,
       botUsername: getBotUsername(),
       token: `token-${user.id}`
     });
   }
+
+  // Track visit for unauthenticated web visitor
+  try {
+    const ip = req.headers['x-forwarded-for'] || req.socket.remoteAddress;
+    const ua = req.headers['user-agent'];
+    db.prepare('INSERT INTO app_visits (user_id, ip, user_agent) VALUES (NULL, ?, ?)').run(
+      String(ip || ''),
+      String(ua || '')
+    );
+  } catch {}
 
   // 4. Fallback for unauthenticated Web visitors: return null user so Frontend displays Web Login
   return res.json({
@@ -377,3 +408,23 @@ authRouter.post('/web-login', (req, res) => {
     token: `token-${user.id}`
   });
 });
+
+/**
+ * 3. Public summary counters for top app bar (Task #128)
+ */
+authRouter.get('/stats/summary', (_req, res) => {
+  const totalRow = db.prepare('SELECT count(*) as c FROM users').get() as any;
+  const verifiedRow = db.prepare(`
+    SELECT count(*) as c FROM users 
+    WHERE onboarding_completed = 1 
+      AND TRIM(COALESCE(requests, '')) != '' 
+      AND TRIM(COALESCE(offers, '')) != '' 
+      AND full_name != 'Администратор'
+  `).get() as any;
+
+  return res.json({
+    totalUsersCount: totalRow?.c || 0,
+    completedResidentsCount: verifiedRow?.c || 0
+  });
+});
+

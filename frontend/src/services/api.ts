@@ -435,5 +435,24 @@ export const api = {
     return request<{ resident: User }>(`/networking/resident/${id}`, {
       method: 'GET'
     });
+  },
+
+  async getStatsSummary() {
+    return request<{ totalUsersCount: number; completedResidentsCount: number }>('/auth/stats/summary', {
+      method: 'GET'
+    });
+  },
+
+  async adminSetUserRole(userId: number, role: 'user' | 'moderator' | 'admin') {
+    return request<{ success: boolean; role: string; message: string }>(`/admin/users/${userId}/role`, {
+      method: 'POST',
+      body: JSON.stringify({ role })
+    });
+  },
+
+  async adminGetAnalytics(period: string = '7days') {
+    return request<any>(`/admin/analytics?period=${period}`, {
+      method: 'GET'
+    });
   }
 };

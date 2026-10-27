@@ -1,11 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { User, BookingAdminItem, ReferralStatsResponse, UserFolder } from '../types';
+import { User, BookingAdminItem, ReferralStatsResponse, UserFolder, AnalyticsData } from '../types';
 import { api } from '../services/api';
 import {
   ShieldCheck, Check, X, Calendar, Trophy, Users,
   Flame, Plus, RefreshCw, Eye, Sparkles, ExternalLink,
   ChevronDown, ChevronUp, Gift, Award, Send, Folder, Trash2, CheckCircle2, Mic,
-  ZoomIn, ZoomOut, Download, RotateCcw, Search, Edit3
+  ZoomIn, ZoomOut, Download, RotateCcw, Search, Edit3, TrendingUp
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -15,7 +15,7 @@ interface Props {
 }
 
 export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
-  const [tab, setTab] = useState<'bookings' | 'raffle' | 'referrals' | 'events' | 'users' | 'broadcast' | 'crm_folders'>('bookings');
+  const [tab, setTab] = useState<'bookings' | 'analytics' | 'broadcast' | 'crm_folders' | 'raffle' | 'referrals' | 'events' | 'users'>('bookings');
   const [paymentsSubTab, setPaymentsSubTab] = useState<'pending' | 'confirmed'>('pending');
   const [bookings, setBookings] = useState<BookingAdminItem[]>([]);
   const [events, setEvents] = useState<any[]>([]);
@@ -24,6 +24,11 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
   const [referralStats, setReferralStats] = useState<ReferralStatsResponse | null>(null);
   const [expandedInviterIds, setExpandedInviterIds] = useState<number[]>([]);
   const [loading, setLoading] = useState(false);
+
+  // Analytics State (Скриншот 3)
+  const [analyticsPeriod, setAnalyticsPeriod] = useState<'today' | 'yesterday' | '7days' | '30days' | 'all'>('7days');
+  const [analyticsData, setAnalyticsData] = useState<AnalyticsData | null>(null);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
 
   // Modal / preview states
   const [selectedReceipt, setSelectedReceipt] = useState<string | null>(null);
@@ -44,8 +49,8 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
   const [newEventCapacity, setNewEventCapacity] = useState(40);
   const [newEventPrice, setNewEventPrice] = useState(990);
 
-  // Broadcast State (Task #99 Part 4)
-  const [broadcastAudience, setBroadcastAudience] = useState<'all' | 'attended' | 'not_attended' | 'date' | 'folder' | 'drivers' | 'podcast'>('all');
+  // Broadcast State (Task #99 Part 4 & Task #128)
+  const [broadcastAudience, setBroadcastAudience] = useState<'all' | 'all_raw' | 'no_onboarding' | 'attended' | 'not_attended' | 'date' | 'folder' | 'drivers' | 'podcast'>('all');
   const [broadcastEventDate, setBroadcastEventDate] = useState('');
   const [broadcastFolderId, setBroadcastFolderId] = useState<number | undefined>(undefined);
   const [broadcastText, setBroadcastText] = useState('');
@@ -92,6 +97,42 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
     loadData();
   }, []);
 
+  const verifiedResidents = usersList.filter(
+    u => Boolean(u.onboarding_completed && u.requests?.trim() && u.offers?.trim() && u.full_name !== 'Администратор')
+  );
+  const noOnboardingCount = Math.max(0, usersList.length - verifiedResidents.length);
+
+  // Load Analytics Data
+  const loadAnalytics = async (period: string) => {
+    try {
+      setAnalyticsLoading(true);
+      const data = await api.adminGetAnalytics(period);
+      setAnalyticsData(data);
+    } catch (err) {
+      console.error('Failed to load analytics:', err);
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tab === 'analytics') {
+      loadAnalytics(analyticsPeriod);
+    }
+  }, [tab, analyticsPeriod]);
+
+  // Set Role (Moderator / Admin / User)
+  const handleSetRole = async (userId: number, role: 'user' | 'moderator' | 'admin') => {
+    try {
+      await api.adminSetUserRole(userId, role);
+      setUsersList(prev => prev.map(u => u.id === userId ? { ...u, role } : u));
+      setActionMessage(`Роль участника изменена на: ${role === 'moderator' ? '🛡️ Модератор' : role === 'admin' ? 'Администратор' : 'Участник'}`);
+      setTimeout(() => setActionMessage(null), 3000);
+    } catch (err: any) {
+      alert(err?.response?.data?.error || err?.message || 'Ошибка обновления роли');
+    }
+  };
+
   // 1. Approve Booking
   const handleApprove = async (id: number) => {
     try {
@@ -120,18 +161,18 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
 
   // Delete User Handler
   const handleDeleteUser = async (targetUser: User) => {
-    if (!window.confirm(`Вы уверены, что хотите полностью удалить пользователя «${targetUser.full_name}» (ID: ${targetUser.id}) и все его связанные данные? Это действие необратимо!`)) {
+    if (!window.confirm(`Вы уверены, что хотите полностью удалить участника «${targetUser.full_name}» (ID: ${targetUser.id}) и все его связанные данные? Это действие необратимо!`)) {
       return;
     }
     try {
       setLoading(true);
       await api.adminDeleteUser(targetUser.id);
-      setActionMessage(`Пользователь ${targetUser.full_name} успешно удален`);
+      setActionMessage(`Участник ${targetUser.full_name} успешно удален`);
       setTimeout(() => setActionMessage(null), 3000);
       loadData();
     } catch (err: any) {
       console.error(err);
-      alert(err?.response?.data?.error || 'Ошибка удаления пользователя');
+      alert(err?.response?.data?.error || 'Ошибка удаления участника');
     } finally {
       setLoading(false);
     }
@@ -376,6 +417,16 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
               ({bookings.filter(b => b.status === 'confirmed').length})
             </span>
           )}
+        </button>
+        <button
+          onClick={() => setTab('analytics')}
+          className={`flex-1 py-2 px-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition-all ${
+            tab === 'analytics'
+              ? 'bg-[#D4AF37] text-black shadow-md'
+              : 'text-neutral-400 hover:text-white'
+          }`}
+        >
+          📈 Аналитика
         </button>
         <button
           onClick={() => setTab('broadcast')}
@@ -693,6 +744,223 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
           </div>
         );
       })()}
+
+      {/* TAB: ANALYTICS (Скриншот 3) */}
+      {tab === 'analytics' && (
+        <div className="space-y-4">
+          {/* Period selector */}
+          <div className="flex bg-black/40 p-1 rounded-xl border border-white/5 gap-1 overflow-x-auto">
+            {[
+              { id: 'today', label: 'Сегодня' },
+              { id: 'yesterday', label: 'Вчера' },
+              { id: '7days', label: '7 дней' },
+              { id: '30days', label: '30 дней' },
+              { id: 'all', label: 'Все время' },
+            ].map(p => (
+              <button
+                key={p.id}
+                type="button"
+                onClick={() => setAnalyticsPeriod(p.id as any)}
+                className={`flex-1 py-1.5 px-2 rounded-lg text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+                  analyticsPeriod === p.id
+                    ? 'bg-[#D4AF37] text-black shadow-md'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {analyticsLoading && !analyticsData ? (
+            <div className="p-8 text-center text-xs text-neutral-400 flex items-center justify-center gap-2">
+              <RefreshCw className="w-4 h-4 animate-spin text-[#D4AF37]" />
+              <span>Загрузка аналитики...</span>
+            </div>
+          ) : analyticsData ? (
+            <>
+              {/* Metrics Grid */}
+              <div className="grid grid-cols-2 gap-2.5">
+                {/* Revenue */}
+                <div className="p-3.5 rounded-2xl bg-[#14161A] border border-white/5 space-y-1">
+                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">
+                    💰 Выручка
+                  </div>
+                  <div className="text-lg font-black text-[#D4AF37]">
+                    {analyticsData.revenueRub.toLocaleString('ru-RU')} ₽
+                  </div>
+                  <div className="text-[10px] text-neutral-500">
+                    + {analyticsData.revenuePnc} PNC бонусов
+                  </div>
+                </div>
+
+                {/* Paid Bookings */}
+                <div className="p-3.5 rounded-2xl bg-[#14161A] border border-white/5 space-y-1">
+                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">
+                    🎟️ Билетов продано
+                  </div>
+                  <div className="text-lg font-black text-white">
+                    {analyticsData.totalBookings} <span className="text-xs font-normal text-neutral-400">шт</span>
+                  </div>
+                  <div className="text-[10px] text-emerald-400 font-semibold">
+                    Конверсия: {analyticsData.conversionRate}%
+                  </div>
+                </div>
+
+                {/* App Visits */}
+                <div className="p-3.5 rounded-2xl bg-[#14161A] border border-white/5 space-y-1">
+                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">
+                    👁️ Просмотры / Визиты
+                  </div>
+                  <div className="text-lg font-black text-white">
+                    {analyticsData.totalVisits}
+                  </div>
+                  <div className="text-[10px] text-neutral-500">
+                    Уникальных: {analyticsData.uniqueVisitors}
+                  </div>
+                </div>
+
+                {/* New Users */}
+                <div className="p-3.5 rounded-2xl bg-[#14161A] border border-white/5 space-y-1">
+                  <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">
+                    👥 Новые участники
+                  </div>
+                  <div className="text-lg font-black text-sky-400">
+                    +{analyticsData.newUsers}
+                  </div>
+                  <div className="text-[10px] text-neutral-500">
+                    За выбранный период
+                  </div>
+                </div>
+              </div>
+
+              {/* Chart Card */}
+              <div className="p-4 rounded-2xl bg-[#14161A] border border-white/5 space-y-3">
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-bold text-white flex items-center gap-1.5">
+                    <TrendingUp className="w-4 h-4 text-[#D4AF37]" />
+                    <span>Динамика просмотров и переходов</span>
+                  </div>
+                  <span className="text-[10px] text-neutral-500">
+                    {analyticsData.chartFormat === 'hour' ? 'По часам' : 'По дням'}
+                  </span>
+                </div>
+
+                {/* SVG Graph */}
+                {(() => {
+                  const data = analyticsData.chartData;
+                  if (!data || data.length === 0) {
+                    return (
+                      <div className="h-32 flex items-center justify-center text-xs text-neutral-500">
+                        Нет данных за выбранный период
+                      </div>
+                    );
+                  }
+
+                  const width = 320;
+                  const height = 120;
+                  const padX = 16;
+                  const padTop = 16;
+                  const padBottom = 24;
+                  const chartW = width - padX * 2;
+                  const chartH = height - padTop - padBottom;
+
+                  const maxVal = Math.max(1, ...data.map(d => d.views));
+                  const stepX = data.length > 1 ? chartW / (data.length - 1) : chartW;
+
+                  const points = data.map((d, i) => ({
+                    x: padX + i * stepX,
+                    y: padTop + chartH - (d.views / maxVal) * chartH,
+                    views: d.views,
+                    label: d.label
+                  }));
+
+                  // Generate smooth bezier curve path
+                  const pathD = points.reduce((acc, pt, i, arr) => {
+                    if (i === 0) return `M ${pt.x},${pt.y}`;
+                    const prev = arr[i - 1];
+                    const cp1x = prev.x + (pt.x - prev.x) / 2;
+                    const cp1y = prev.y;
+                    const cp2x = prev.x + (pt.x - prev.x) / 2;
+                    const cp2y = pt.y;
+                    return `${acc} C ${cp1x},${cp1y} ${cp2x},${cp2y} ${pt.x},${pt.y}`;
+                  }, '');
+
+                  const areaD = `${pathD} L ${points[points.length - 1].x},${padTop + chartH} L ${points[0].x},${padTop + chartH} Z`;
+
+                  return (
+                    <div className="w-full overflow-hidden">
+                      <svg viewBox={`0 0 ${width} ${height}`} className="w-full h-36">
+                        <defs>
+                          <linearGradient id="curveGradient" x1="0" y1="0" x2="0" y2="1">
+                            <stop offset="0%" stopColor="#D4AF37" stopOpacity="0.35" />
+                            <stop offset="100%" stopColor="#D4AF37" stopOpacity="0.0" />
+                          </linearGradient>
+                        </defs>
+
+                        {/* Baseline */}
+                        <line
+                          x1={padX}
+                          y1={padTop + chartH}
+                          x2={width - padX}
+                          y2={padTop + chartH}
+                          stroke="#ffffff15"
+                          strokeDasharray="2 2"
+                        />
+
+                        {/* Area Fill */}
+                        <path d={areaD} fill="url(#curveGradient)" />
+
+                        {/* Curve Line */}
+                        <path d={pathD} fill="none" stroke="#D4AF37" strokeWidth="2.5" strokeLinecap="round" />
+
+                        {/* Data Points */}
+                        {points.map((pt, i) => (
+                          <g key={i}>
+                            <circle
+                              cx={pt.x}
+                              cy={pt.y}
+                              r="3.5"
+                              fill="#14161A"
+                              stroke="#D4AF37"
+                              strokeWidth="2"
+                            />
+                            {/* Value label on top of point if views > 0 */}
+                            {pt.views > 0 && (
+                              <text
+                                x={pt.x}
+                                y={pt.y - 7}
+                                textAnchor="middle"
+                                fill="#F3E5AB"
+                                fontSize="9"
+                                fontWeight="bold"
+                              >
+                                {pt.views}
+                              </text>
+                            )}
+                            {/* X-axis labels (render subset to avoid overlap) */}
+                            {(data.length <= 8 || i % Math.ceil(data.length / 6) === 0 || i === data.length - 1) && (
+                              <text
+                                x={pt.x}
+                                y={padTop + chartH + 15}
+                                textAnchor="middle"
+                                fill="#71717A"
+                                fontSize="8"
+                              >
+                                {pt.label}
+                              </text>
+                            )}
+                          </g>
+                        ))}
+                      </svg>
+                    </div>
+                  );
+                })()}
+              </div>
+            </>
+          ) : null}
+        </div>
+      )}
 
       {/* TAB 2: RAFFLE DRUM (Пункт 4) */}
       {tab === 'raffle' && (
@@ -1073,7 +1341,7 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
             </div>
 
             <div className="text-[11px] text-neutral-400 px-1">
-              Всего пользователей: <span className="text-white font-bold">{filteredUsers.length}</span>
+              Всего участников: <span className="text-white font-bold">{filteredUsers.length}</span>
               {filteredUsers.length !== usersList.length && ` (из ${usersList.length})`}
             </div>
 
@@ -1100,6 +1368,11 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                             {u.role === 'admin' && (
                               <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-[#D4AF37] text-black">
                                 ADMIN
+                              </span>
+                            )}
+                            {u.role === 'moderator' && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-sky-500 text-white">
+                                🛡️ МОДЕР
                               </span>
                             )}
                             {!u.onboarding_completed && (
@@ -1136,6 +1409,21 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1 border-t border-white/5">
+                      {user.role === 'admin' && u.role !== 'admin' && (
+                        <button
+                          onClick={() => handleSetRole(u.id, u.role === 'moderator' ? 'user' : 'moderator')}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] border flex items-center gap-1 transition-colors cursor-pointer ${
+                            u.role === 'moderator'
+                              ? 'bg-sky-500/15 text-sky-300 border-sky-500/30 hover:bg-sky-500/25'
+                              : 'bg-white/5 text-neutral-300 border-white/10 hover:bg-white/10'
+                          }`}
+                          title={u.role === 'moderator' ? 'Снять статус модератора' : 'Назначить модератором'}
+                        >
+                          <ShieldCheck className="w-3 h-3 text-sky-400" />
+                          <span>{u.role === 'moderator' ? 'Снять модера' : 'Сделать модером'}</span>
+                        </button>
+                      )}
+
                       <button
                         onClick={() => handleBonusAdjust(u.id, u.bonus_balance)}
                         className="px-2.5 py-1 rounded-lg bg-white/5 hover:bg-white/10 text-[11px] text-[#D4AF37] border border-white/10 flex items-center gap-1 transition-colors cursor-pointer"
@@ -1182,7 +1470,9 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                 onChange={e => setBroadcastAudience(e.target.value as any)}
                 className="w-full bg-[#1C1F26] text-xs text-white p-2.5 rounded-xl border border-white/10 focus:border-[#D4AF37] focus:outline-none"
               >
-                <option value="all">👥 Всем резидентам ({usersList.length} чел)</option>
+                <option value="all">👥 Всем резидентам ({verifiedResidents.length} чел)</option>
+                <option value="no_onboarding">📝 Только без анкеты ({noOnboardingCount} чел)</option>
+                <option value="all_raw">📣 Всем в боте, включая без анкеты ({usersList.length} чел)</option>
                 <option value="attended">✅ Тем, кто БЫЛ на пикниках</option>
                 <option value="not_attended">🆕 Тем, кто ЕЩЁ НЕ БЫЛ (новички)</option>
                 <option value="date">📅 Участникам конкретной даты</option>

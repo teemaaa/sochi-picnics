@@ -125,6 +125,16 @@ export function initDatabase() {
       updated_at TEXT DEFAULT CURRENT_TIMESTAMP,
       UNIQUE(author_id, target_user_id, is_admin)
     );
+
+    CREATE TABLE IF NOT EXISTS app_visits (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER,
+      page TEXT DEFAULT 'app',
+      ip TEXT,
+      user_agent TEXT,
+      created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+      FOREIGN KEY(user_id) REFERENCES users(id) ON DELETE SET NULL
+    );
   `);
 
   // Safe ALTER TABLE additions for backwards compatibility
@@ -137,6 +147,7 @@ export function initDatabase() {
     { table: 'users', col: 'status_1 INTEGER DEFAULT 0' },
     { table: 'users', col: 'status_2 INTEGER DEFAULT 0' },
     { table: 'users', col: 'status_3 INTEGER DEFAULT 0' },
+    { table: 'users', col: 'status_network_master INTEGER DEFAULT 0' },
     { table: 'users', col: 'total_attended_baths INTEGER DEFAULT 0' },
     { table: 'users', col: 'has_paid_visit INTEGER DEFAULT 0' },
     { table: 'users', col: 'has_car INTEGER DEFAULT 0' },
@@ -145,6 +156,7 @@ export function initDatabase() {
     { table: 'users', col: 'in_discipline_game INTEGER DEFAULT 0' },
     { table: 'users', col: 'ready_for_podcast INTEGER DEFAULT 0' },
     { table: 'users', col: 'notifications_enabled INTEGER DEFAULT 1' },
+    { table: 'users', col: 'role TEXT DEFAULT "user"' },
     { table: 'events', col: 'date TEXT' },
     { table: 'events', col: 'time TEXT DEFAULT "12:00 - 17:00"' },
     { table: 'events', col: 'location TEXT DEFAULT "Хоста, СНТ Рассвет, ул.Центральная, д.8А"' },

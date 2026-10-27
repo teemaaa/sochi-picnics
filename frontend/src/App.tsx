@@ -19,6 +19,76 @@ export const App: React.FC = () => {
   const [loading, setLoading] = useState(true);
   const [showWebAuth, setShowWebAuth] = useState(false);
   const [pendingReceiptsCount, setPendingReceiptsCount] = useState<number>(0);
+  const [totalRegisteredCount, setTotalRegisteredCount] = useState<number | null>(null);
+  const [isCounterIncrementing, setIsCounterIncrementing] = useState<boolean>(false);
+
+  // Sound synthesis for Task #128 (crystal chime)
+  const playChimeSound = () => {
+    try {
+      const AudioCtx = window.AudioContext || (window as any).webkitAudioContext;
+      if (!AudioCtx) return;
+      const ctx = new AudioCtx();
+      if (ctx.state === 'suspended') {
+        ctx.resume();
+      }
+      const now = ctx.currentTime;
+
+      // Primary chime harmonic
+      const osc1 = ctx.createOscillator();
+      const gain1 = ctx.createGain();
+      osc1.type = 'sine';
+      osc1.frequency.setValueAtTime(1318.5, now); // E6 note
+      gain1.gain.setValueAtTime(0.18, now);
+      gain1.gain.exponentialRampToValueAtTime(0.0001, now + 0.6);
+      osc1.connect(gain1);
+      gain1.connect(ctx.destination);
+      osc1.start(now);
+      osc1.stop(now + 0.6);
+
+      // Sparkle chime harmonic
+      const osc2 = ctx.createOscillator();
+      const gain2 = ctx.createGain();
+      osc2.type = 'sine';
+      osc2.frequency.setValueAtTime(1975.5, now + 0.08); // B6 note
+      gain2.gain.setValueAtTime(0.12, now + 0.08);
+      gain2.gain.exponentialRampToValueAtTime(0.0001, now + 0.7);
+      osc2.connect(gain2);
+      gain2.connect(ctx.destination);
+      osc2.start(now + 0.08);
+      osc2.stop(now + 0.7);
+    } catch (e) {
+      // AudioContext could be suspended until user gesture
+    }
+  };
+
+  // Poll total participants counter for Task #128
+  useEffect(() => {
+    let isMounted = true;
+    const fetchStats = async () => {
+      try {
+        const stats = await api.getStatsSummary();
+        if (!isMounted) return;
+        const count = stats.totalUsersCount;
+        setTotalRegisteredCount(prev => {
+          if (prev !== null && count > prev) {
+            playChimeSound();
+            setIsCounterIncrementing(true);
+            setTimeout(() => setIsCounterIncrementing(false), 2000);
+          }
+          return count;
+        });
+      } catch (e) {
+        // ignore
+      }
+    };
+
+    fetchStats();
+    const interval = setInterval(fetchStats, 15000);
+    return () => {
+      isMounted = false;
+      clearInterval(interval);
+    };
+  }, []);
 
   // Initialize Telegram & Web Authentication
   useEffect(() => {
@@ -158,7 +228,22 @@ export const App: React.FC = () => {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {totalRegisteredCount !== null && (
+              <div
+                className={`px-2 py-1 rounded-xl bg-black/60 border text-[11px] font-bold flex items-center gap-1.5 transition-all duration-300 ${
+                  isCounterIncrementing
+                    ? 'border-emerald-400 bg-emerald-950/80 text-emerald-300 scale-105 shadow-lg shadow-emerald-500/30'
+                    : 'border-[#D4AF37]/30 text-[#F3E5AB]'
+                }`}
+                title="Всего зарегистрированных участников клуба"
+              >
+                <Users className={`w-3.5 h-3.5 shrink-0 ${isCounterIncrementing ? 'text-emerald-300 animate-bounce' : 'text-[#D4AF37]'}`} />
+                <span>{totalRegisteredCount}</span>
+                <span className="text-[10px] text-neutral-400 font-normal hidden xs:inline">уч.</span>
+              </div>
+            )}
+
             {user && (
               <div className="px-2.5 py-1 rounded-xl bg-black/50 border border-[#D4AF37]/30 text-[11px] font-bold text-[#F3E5AB] flex items-center gap-1">
                 <span>{user.bonus_balance || 0}</span>

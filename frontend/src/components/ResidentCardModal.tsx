@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserFolder } from '../types';
 import { api } from '../services/api';
-import { Trophy, Flame, Award, Send, X, HelpCircle, Gift, Mic, FolderPlus, Check, Edit3 } from 'lucide-react';
+import { Trophy, Flame, Award, Send, X, HelpCircle, Gift, Mic, FolderPlus, Check, Edit3, ShieldCheck } from 'lucide-react';
 
 interface ResidentCardModalProps {
   resident: User;
@@ -120,26 +120,43 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
           </div>
         </div>
 
-        {/* Status Badges */}
+        {/* Status & Role Badges */}
         <div className="flex flex-wrap gap-1.5">
+          {resident.role === 'admin' && (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-black bg-[#D4AF37] text-black shadow-md">
+              ADMIN
+            </span>
+          )}
+          {resident.role === 'moderator' && (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-black bg-sky-500 text-white shadow-md flex items-center gap-1">
+              <ShieldCheck className="w-3 h-3" />
+              МОДЕРАТОР
+            </span>
+          )}
+          {resident.status_network_master ? (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-black bg-purple-500 text-white shadow-md flex items-center gap-1">
+              <span>👑</span>
+              МАСТЕР СЕТИ
+            </span>
+          ) : null}
           {resident.status_3 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-[#D4AF37] text-black shadow-md flex items-center gap-1">
               <Trophy className="w-3 h-3 fill-black" />
-              СТАТУС-3 (Амбассадор)
+              СТАТУС-3 • Партнёр
             </span>
           ) : resident.status_2 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-500 text-black shadow-md flex items-center gap-1">
               <Flame className="w-3 h-3 fill-black" />
-              СТАТУС-2 (Стрик 3+)
+              СТАТУС-2 • Амбассадор
             </span>
           ) : resident.status_1 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-emerald-500 text-black shadow-md flex items-center gap-1">
               <Award className="w-3 h-3 fill-black" />
-              СТАТУС-1 (Резидент)
+              СТАТУС-1 • Завсегдатай
             </span>
           ) : (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-semibold bg-white/10 text-neutral-300">
-              Гость клуба
+              Резидент клуба
             </span>
           )}
 

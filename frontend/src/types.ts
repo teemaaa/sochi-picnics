@@ -14,6 +14,7 @@ export interface User {
   status_1: number | boolean;
   status_2: number | boolean;
   status_3: number | boolean;
+  status_network_master?: number | boolean;
   attendance_streak: number;
   total_attended_baths: number;
   has_paid_visit?: number;
@@ -24,7 +25,7 @@ export interface User {
   ready_for_podcast?: number | boolean;
   notifications_enabled?: number | boolean;
   onboarding_completed: number;
-  role: 'user' | 'admin';
+  role: 'user' | 'moderator' | 'admin';
   created_at?: string;
   botUsername?: string;
 }
@@ -40,6 +41,7 @@ export interface Attendee {
   status_1: number | boolean;
   status_2: number | boolean;
   status_3: number | boolean;
+  status_network_master?: number | boolean;
   username: string | null;
   contact: string | null;
   has_car?: number | boolean;
@@ -48,6 +50,24 @@ export interface Attendee {
   in_discipline_game?: number | boolean;
   ready_for_podcast?: number | boolean;
   payment_method?: string;
+}
+
+export interface AnalyticsData {
+  period: string;
+  chartFormat: string;
+  revenueRub: number;
+  revenuePnc: number;
+  totalBookings: number;
+  totalVisits: number;
+  uniqueVisitors: number;
+  newUsers: number;
+  conversionRate: number;
+  chartData: Array<{ label: string; views: number; revenue: number }>;
+}
+
+export interface StatsSummaryResponse {
+  totalUsersCount: number;
+  completedResidentsCount: number;
 }
 
 export interface PicnicEvent {

@@ -2,6 +2,7 @@ import { Router } from 'express';
 import crypto from 'crypto';
 import { db } from '../db/database.js';
 import { getBotInstance, sendRaffleWinnerNotification } from '../services/botService.js';
+import { approveBookingAndProcessBonuses, updateUserStatuses } from '../services/bonusService.js';
 
 export const adminRouter = Router();
 
@@ -58,61 +59,17 @@ adminRouter.get('/bookings', (_req, res) => {
 });
 
 /**
- * 2. Approve Booking
+ * 2. Approve Booking with Partner Multi-Level Bonuses
  */
 adminRouter.post('/bookings/:id/approve', async (req, res) => {
   const bookingId = Number(req.params.id);
-
-  const booking = db.prepare(`
-    SELECT b.*, u.id as u_id, u.telegram_id, u.full_name, e.title as event_title, e.date as event_date
-    FROM bookings b
-    JOIN users u ON b.user_id = u.id
-    JOIN events e ON b.event_id = e.id
-    WHERE b.id = ?
-  `).get(bookingId) as any;
-
-  if (!booking) {
-    return res.status(404).json({ error: 'Заявка не найдена' });
+  try {
+    await approveBookingAndProcessBonuses(bookingId);
+    return res.json({ success: true, message: 'Оплата успешно подтверждена' });
+  } catch (err: any) {
+    console.error('Approve error in admin:', err);
+    return res.status(400).json({ error: err?.message || 'Ошибка подтверждения оплаты' });
   }
-
-  db.prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?").run(bookingId);
-
-  // Update user's attended count & streak & mark has_paid_visit = 1
-  db.prepare(`
-    UPDATE users 
-    SET total_attended_baths = total_attended_baths + 1,
-        attendance_streak = attendance_streak + 1,
-        has_paid_visit = 1
-    WHERE id = ?
-  `).run(booking.u_id);
-
-  const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(booking.u_id) as any;
-  if (updatedUser.attendance_streak >= 3 && !updatedUser.status_2) {
-    db.prepare('UPDATE users SET status_2 = 1 WHERE id = ?').run(booking.u_id);
-  }
-  if (updatedUser.total_attended_baths >= 10 && !updatedUser.status_3) {
-    db.prepare('UPDATE users SET status_3 = 1 WHERE id = ?').run(booking.u_id);
-  }
-
-  // Notify user in Telegram
-  const bot = getBotInstance();
-  if (bot && booking.telegram_id) {
-    try {
-      await bot.api.sendMessage(
-        booking.telegram_id,
-        `🎉 <b>Оплата подтверждена администратором!</b>\n\n` +
-        `Вы добавлены в официальный список участников Банного Пикника:\n` +
-        `📅 <b>Дата:</b> ${booking.event_date}\n` +
-        `🔥 <b>Мероприятие:</b> ${booking.event_title}\n\n` +
-        `До встречи в Красной Поляне!`,
-        { parse_mode: 'HTML' }
-      );
-    } catch (e) {
-      console.warn('Could not send confirmation push:', e);
-    }
-  }
-
-  return res.json({ success: true, message: 'Оплата успешно подтверждена' });
 });
 
 /**
@@ -299,12 +256,27 @@ adminRouter.post('/events/:id/raffle', async (req, res) => {
 adminRouter.get('/users', (_req, res) => {
   const users = db.prepare(`
     SELECT id, telegram_id, username, first_name, last_name, full_name, niche, contact,
-           has_car, car_status, car_details, in_discipline_game,
-           bonus_balance, status_1, status_2, status_3, attendance_streak, total_attended_baths, has_paid_visit, role
+           has_car, car_status, car_details, in_discipline_game, ready_for_podcast,
+           bonus_balance, pnc_balance, status_1, status_2, status_3, status_network_master,
+           attendance_streak, total_attended_baths, has_paid_visit, role,
+           onboarding_completed, requests, offers, created_at
     FROM users 
-    ORDER BY role DESC, id ASC
+    ORDER BY CASE WHEN role = 'admin' THEN 1 WHEN role = 'moderator' THEN 2 ELSE 3 END, id ASC
   `).all();
   return res.json({ users });
+});
+
+adminRouter.post('/users/:id/role', (req, res) => {
+  const userId = Number(req.params.id);
+  const { role } = req.body;
+  if (!['user', 'moderator', 'admin'].includes(role)) {
+    return res.status(400).json({ error: 'Недопустимая роль. Доступны: user, moderator, admin' });
+  }
+  const target = db.prepare('SELECT id, role, full_name FROM users WHERE id = ?').get(userId) as any;
+  if (!target) return res.status(404).json({ error: 'Участник не найден' });
+
+  db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, userId);
+  return res.json({ success: true, role, message: `Роль участника ${target.full_name} изменена на ${role}` });
 });
 
 adminRouter.post('/users/:id/adjust-bonus', (req, res) => {
@@ -471,14 +443,43 @@ adminRouter.post('/broadcast', async (req, res) => {
     }
     case 'drivers': {
       const rows = db.prepare(`
-        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL AND (has_car = 1 OR car_status = 'driver')
+        SELECT telegram_id FROM users 
+        WHERE telegram_id IS NOT NULL 
+          AND (has_car = 1 OR car_status = 'driver')
+          AND onboarding_completed = 1 
+          AND TRIM(COALESCE(requests, '')) != '' 
+          AND TRIM(COALESCE(offers, '')) != ''
+          AND full_name != 'Администратор'
       `).all() as any[];
       tgIds = rows.map(r => r.telegram_id);
       break;
     }
     case 'podcast': {
       const rows = db.prepare(`
-        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL AND ready_for_podcast = 1
+        SELECT telegram_id FROM users 
+        WHERE telegram_id IS NOT NULL 
+          AND ready_for_podcast = 1
+          AND onboarding_completed = 1 
+          AND TRIM(COALESCE(requests, '')) != '' 
+          AND TRIM(COALESCE(offers, '')) != ''
+          AND full_name != 'Администратор'
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'no_onboarding': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users 
+        WHERE telegram_id IS NOT NULL 
+          AND (onboarding_completed = 0 OR TRIM(COALESCE(requests, '')) = '' OR TRIM(COALESCE(offers, '')) = '')
+          AND full_name != 'Администратор'
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'all_raw': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL
       `).all() as any[];
       tgIds = rows.map(r => r.telegram_id);
       break;
@@ -486,7 +487,12 @@ adminRouter.post('/broadcast', async (req, res) => {
     case 'all':
     default: {
       const rows = db.prepare(`
-        SELECT telegram_id FROM users WHERE telegram_id IS NOT NULL
+        SELECT telegram_id FROM users 
+        WHERE telegram_id IS NOT NULL 
+          AND onboarding_completed = 1 
+          AND TRIM(COALESCE(requests, '')) != '' 
+          AND TRIM(COALESCE(offers, '')) != ''
+          AND full_name != 'Администратор'
       `).all() as any[];
       tgIds = rows.map(r => r.telegram_id);
       break;
@@ -497,7 +503,7 @@ adminRouter.post('/broadcast', async (req, res) => {
   tgIds = Array.from(new Set(tgIds.filter(Boolean)));
 
   if (tgIds.length === 0) {
-    return res.status(400).json({ error: 'По выбранному фильтру не найдено пользователей с Telegram' });
+    return res.status(400).json({ error: 'По выбранному фильтру не найдено участников с Telegram' });
   }
 
   let mediaBuffer: Buffer | undefined = undefined;
@@ -524,3 +530,139 @@ adminRouter.post('/broadcast', async (req, res) => {
 
   return res.json({ success: true, report });
 });
+
+/**
+ * 8. Analytics & Financial Revenue Statistics (Скриншот 3)
+ */
+adminRouter.get('/analytics', (req, res) => {
+  const period = String(req.query.period || '7days');
+
+  let timeConditionBookings = '';
+  let timeConditionVisits = '';
+  let timeConditionUsers = '';
+  let groupBy = '%Y-%m-%d';
+  let chartFormat = 'daily';
+
+  if (period === 'today') {
+    timeConditionBookings = `AND date(b.created_at) = date('now', 'localtime')`;
+    timeConditionVisits = `WHERE date(created_at) = date('now', 'localtime')`;
+    timeConditionUsers = `WHERE date(created_at) = date('now', 'localtime')`;
+    groupBy = '%H:00';
+    chartFormat = 'hourly';
+  } else if (period === 'yesterday') {
+    timeConditionBookings = `AND date(b.created_at) = date('now', '-1 day', 'localtime')`;
+    timeConditionVisits = `WHERE date(created_at) = date('now', '-1 day', 'localtime')`;
+    timeConditionUsers = `WHERE date(created_at) = date('now', '-1 day', 'localtime')`;
+    groupBy = '%H:00';
+    chartFormat = 'hourly';
+  } else if (period === '7days') {
+    timeConditionBookings = `AND date(b.created_at) >= date('now', '-7 days', 'localtime')`;
+    timeConditionVisits = `WHERE date(created_at) >= date('now', '-7 days', 'localtime')`;
+    timeConditionUsers = `WHERE date(created_at) >= date('now', '-7 days', 'localtime')`;
+    groupBy = '%d.%m';
+    chartFormat = 'daily';
+  } else if (period === '30days') {
+    timeConditionBookings = `AND date(b.created_at) >= date('now', '-30 days', 'localtime')`;
+    timeConditionVisits = `WHERE date(created_at) >= date('now', '-30 days', 'localtime')`;
+    timeConditionUsers = `WHERE date(created_at) >= date('now', '-30 days', 'localtime')`;
+    groupBy = '%d.%m';
+    chartFormat = 'daily';
+  } else {
+    // 'all'
+    timeConditionBookings = '';
+    timeConditionVisits = '';
+    timeConditionUsers = '';
+    groupBy = '%Y-%m';
+    chartFormat = 'monthly';
+  }
+
+  // Revenue & confirmed tickets
+  const revenueRow = db.prepare(`
+    SELECT 
+      COALESCE(SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(e.price_rub, 990) ELSE 0 END), 0) as total_rub,
+      COALESCE(SUM(CASE WHEN b.payment_method = 'bonus_1000' THEN 1000 ELSE 0 END), 0) as total_pnc,
+      count(*) as total_bookings
+    FROM bookings b
+    JOIN events e ON b.event_id = e.id
+    WHERE b.status = 'confirmed' ${timeConditionBookings}
+  `).get() as any;
+
+  // App visits & views
+  const visitsRow = db.prepare(`
+    SELECT 
+      count(*) as total_visits,
+      count(DISTINCT user_id) as unique_users,
+      count(DISTINCT COALESCE(user_id, ip)) as unique_visitors
+    FROM app_visits
+    ${timeConditionVisits}
+  `).get() as any;
+
+  // New registrations
+  const newUsersRow = db.prepare(`
+    SELECT count(*) as new_users FROM users
+    ${timeConditionUsers}
+  `).get() as any;
+
+  // Visits timeline for chart
+  const visitsTimeline = db.prepare(`
+    SELECT strftime('${groupBy}', created_at, 'localtime') as time_slot, count(*) as views
+    FROM app_visits
+    ${timeConditionVisits}
+    GROUP BY time_slot
+    ORDER BY created_at ASC
+  `).all() as any[];
+
+  // Bookings timeline for chart
+  const bookingsTimeline = db.prepare(`
+    SELECT 
+      strftime('${groupBy}', b.created_at, 'localtime') as time_slot,
+      SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(e.price_rub, 990) ELSE 0 END) as revenue_rub
+    FROM bookings b
+    JOIN events e ON b.event_id = e.id
+    WHERE b.status = 'confirmed' ${timeConditionBookings}
+    GROUP BY time_slot
+    ORDER BY b.created_at ASC
+  `).all() as any[];
+
+  const timeMap = new Map<string, { label: string; views: number; revenue: number }>();
+  for (const v of visitsTimeline) {
+    if (v.time_slot) {
+      timeMap.set(v.time_slot, { label: v.time_slot, views: v.views || 0, revenue: 0 });
+    }
+  }
+  for (const b of bookingsTimeline) {
+    if (b.time_slot) {
+      const existing = timeMap.get(b.time_slot) || { label: b.time_slot, views: 0, revenue: 0 };
+      existing.revenue = b.revenue_rub || 0;
+      timeMap.set(b.time_slot, existing);
+    }
+  }
+
+  // If chartData is empty, generate baseline empty slots so graph renders nicely
+  let chartData = Array.from(timeMap.values());
+  if (chartData.length === 0) {
+    if (period === 'today' || period === 'yesterday') {
+      chartData = ['09:00', '12:00', '15:00', '18:00', '21:00'].map(t => ({ label: t, views: 0, revenue: 0 }));
+    } else {
+      chartData = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d => ({ label: d, views: 0, revenue: 0 }));
+    }
+  }
+
+  const totalVisits = visitsRow?.total_visits || 0;
+  const totalBookings = revenueRow?.total_bookings || 0;
+  const conversionRate = totalVisits > 0 ? Math.round((totalBookings / totalVisits) * 1000) / 10 : 0;
+
+  return res.json({
+    period,
+    chartFormat,
+    revenueRub: revenueRow?.total_rub || 0,
+    revenuePnc: revenueRow?.total_pnc || 0,
+    totalBookings,
+    totalVisits,
+    uniqueVisitors: visitsRow?.unique_visitors || visitsRow?.unique_users || 0,
+    newUsers: newUsersRow?.new_users || 0,
+    conversionRate,
+    chartData
+  });
+});
+

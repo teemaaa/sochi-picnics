@@ -220,41 +220,9 @@ export async function initTelegramBot(): Promise<Bot | null> {
           return ctx.answerCallbackQuery({ text: 'Оплата уже подтверждена ранее', show_alert: true });
         }
 
-        // Approve booking
-        db.prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?").run(bookingId);
-
-        // Update user's attended count & streak
-        db.prepare(`
-          UPDATE users 
-          SET total_attended_baths = total_attended_baths + 1,
-              attendance_streak = attendance_streak + 1
-          WHERE id = ?
-        `).run(booking.user_id);
-
-        const updatedUser = db.prepare('SELECT * FROM users WHERE id = ?').get(booking.user_id) as any;
-        if (updatedUser.attendance_streak >= 3 && !updatedUser.status_2) {
-          db.prepare('UPDATE users SET status_2 = 1 WHERE id = ?').run(booking.user_id);
-        }
-        if (updatedUser.total_attended_baths >= 10 && !updatedUser.status_3) {
-          db.prepare('UPDATE users SET status_3 = 1 WHERE id = ?').run(booking.user_id);
-        }
-
-        // Notify user in Telegram
-        if (booking.telegram_id) {
-          try {
-            await bot.api.sendMessage(
-              booking.telegram_id,
-              `🎉 <b>Оплата подтверждена!</b>\n\n` +
-              `Вы внесены в официальный список участников события:\n` +
-              `🔥 <b>${booking.event_title}</b>\n` +
-              `📅 <b>Дата:</b> ${booking.event_date}\n\n` +
-              `Теперь другие участники видят вас в списке даты. До встречи на банном пикнике!`,
-              { parse_mode: 'HTML' }
-            );
-          } catch (e) {
-            console.warn('Could not notify user of approval:', e);
-          }
-        }
+        // Approve booking & process partner multi-level bonuses
+        const { approveBookingAndProcessBonuses } = await import('./bonusService.js');
+        await approveBookingAndProcessBonuses(bookingId);
 
         await ctx.answerCallbackQuery({ text: 'Оплата успешно подтверждена!' });
         try {

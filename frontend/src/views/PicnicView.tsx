@@ -522,6 +522,27 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
                       : `У вас ${user.bonus_balance || 0} / 1 000 бонусов`}
                   </span>
                 </button>
+
+                {/* Поделиться ссылкой под Вариантом А */}
+                <div className="pt-2 border-t border-white/5 flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleShareRef}
+                    className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md hover:opacity-95 cursor-pointer active:scale-[0.98]"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>📤 Поделиться ссылкой</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCopyRef}
+                    className="py-2 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] text-xs font-bold flex items-center gap-1 border border-white/10 cursor-pointer active:scale-95 shrink-0"
+                    title="Скопировать реферальную ссылку"
+                  >
+                    {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                    <span>{copiedRef ? 'Скопировано!' : '📋'}</span>
+                  </button>
+                </div>
               </div>
 
               {/* Option B: Pay via SBP + Attach Receipt */}
@@ -620,27 +641,6 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
               </div>
             </div>
           )}
-
-          {/* Point 96: Always visible sharing button */}
-          <div className="pt-2 border-t border-white/10 flex items-center gap-2">
-            <button
-              type="button"
-              onClick={handleShareRef}
-              className="flex-1 py-2.5 px-3 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md hover:opacity-95 cursor-pointer active:scale-[0.98]"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>📤 Поделиться ссылкой</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopyRef}
-              className="py-2.5 px-3 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] text-xs font-bold flex items-center gap-1 border border-white/10 cursor-pointer active:scale-95 shrink-0"
-              title="Скопировать реферальную ссылку"
-            >
-              {copiedRef ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copiedRef ? 'Скопировано!' : '📋'}</span>
-            </button>
-          </div>
         </div>
       </div>
 
