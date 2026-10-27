@@ -114,6 +114,8 @@ export const api = {
     userId: number;
     paymentMethod: 'sbp' | 'bonus_1000';
     receiptUrl?: string;
+    ticketCount?: number;
+    secondGuestName?: string;
   }) {
     return request<{ success: boolean; message: string; booking: any }>('/bookings/create', {
       method: 'POST',
@@ -363,9 +365,10 @@ export const api = {
     });
   },
 
-  async adminRejectBooking(id: number) {
+  async adminRejectBooking(id: number, reason?: string) {
     return request<{ success: boolean; message: string }>(`/admin/bookings/${id}/reject`, {
-      method: 'POST'
+      method: 'POST',
+      body: JSON.stringify({ reason })
     });
   },
 

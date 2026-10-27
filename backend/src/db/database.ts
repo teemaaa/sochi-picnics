@@ -167,7 +167,11 @@ export function initDatabase() {
     { table: 'events', col: 'raffle_winner_id INTEGER' },
     { table: 'events', col: 'is_archived INTEGER DEFAULT 0' },
     { table: 'events', col: 'max_seats INTEGER DEFAULT 55' },
-    { table: 'bookings', col: 'receipt_url TEXT' }
+    { table: 'bookings', col: 'receipt_url TEXT' },
+    { table: 'bookings', col: 'ticket_count INTEGER DEFAULT 1' },
+    { table: 'bookings', col: 'amount_rub INTEGER DEFAULT 990' },
+    { table: 'bookings', col: 'second_guest_name TEXT' },
+    { table: 'bookings', col: 'rejection_reason TEXT' }
   ];
 
   for (const item of safeAddColumns) {

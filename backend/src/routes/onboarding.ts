@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { db } from '../db/database.js';
 import { notifyAdminsNewUser } from '../services/botService.js';
-import { isSelfReferral, normalizePhone } from './auth.js';
+import { isSelfReferral, normalizePhone, awardReferralBonusOnboarding } from './auth.js';
 
 export const onboardingRouter = Router();
 
@@ -177,6 +177,9 @@ onboardingRouter.post('/complete', (req, res) => {
     if (updatedUser.referred_by_id) {
       const inviter = db.prepare('SELECT full_name FROM users WHERE id = ?').get(updatedUser.referred_by_id) as any;
       if (inviter) inviterName = inviter.full_name;
+
+      // Automatically award +100 PNC to inviter upon questionnaire completion
+      awardReferralBonusOnboarding(userId).catch(err => console.warn('Referral bonus error:', err));
     }
     notifyAdminsNewUser(updatedUser, inviterName).catch(err => console.warn('Admin notify error:', err));
   }

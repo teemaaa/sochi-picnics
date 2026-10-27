@@ -43,6 +43,7 @@ adminRouter.use(requireAdmin);
 adminRouter.get('/bookings', (_req, res) => {
   const bookings = db.prepare(`
     SELECT b.id, b.event_id, b.user_id, b.payment_method, b.receipt_url, b.status, b.created_at,
+           b.ticket_count, b.amount_rub, b.second_guest_name, b.rejection_reason,
            COALESCE(u.full_name, 'Пользователь #' || b.user_id) as user_name,
            COALESCE(u.contact, '@' || COALESCE(u.username, 'user')) as user_contact,
            u.username as user_username, u.avatar_url,
@@ -73,10 +74,12 @@ adminRouter.post('/bookings/:id/approve', async (req, res) => {
 });
 
 /**
- * 3. Reject Booking
+ * 3. Reject Booking with Custom Reason
  */
 adminRouter.post('/bookings/:id/reject', async (req, res) => {
   const bookingId = Number(req.params.id);
+  const { reason } = req.body;
+  const cleanReason = (reason || '').trim() || 'Квитанция не прошла проверку';
 
   const booking = db.prepare(`
     SELECT b.*, u.telegram_id, e.title as event_title, e.date as event_date
@@ -87,15 +90,16 @@ adminRouter.post('/bookings/:id/reject', async (req, res) => {
   `).get(bookingId) as any;
 
   if (booking) {
-    db.prepare("UPDATE bookings SET status = 'rejected' WHERE id = ?").run(bookingId);
+    db.prepare("UPDATE bookings SET status = 'rejected', rejection_reason = ? WHERE id = ?").run(cleanReason, bookingId);
 
     const bot = getBotInstance();
     if (bot && booking.telegram_id) {
       try {
         await bot.api.sendMessage(
           booking.telegram_id,
-          `❌ <b>Ваша квитанция на ${booking.event_title} (${booking.event_date}) отклонена.</b>\n` +
-          `Свяжитесь с организатором @Olegkabakov для проверки реквизитов.`,
+          `❌ <b>Ваша квитанция на ${booking.event_title} (${booking.event_date}) отклонена.</b>\n\n` +
+          `<b>Причина:</b> ${cleanReason}\n\n` +
+          `Пожалуйста, проверьте перевод или свяжитесь с организатором @Olegkabakov для уточнения.`,
           { parse_mode: 'HTML' }
         );
       } catch {}
@@ -579,9 +583,9 @@ adminRouter.get('/analytics', (req, res) => {
   // Revenue & confirmed tickets
   const revenueRow = db.prepare(`
     SELECT 
-      COALESCE(SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(e.price_rub, 990) ELSE 0 END), 0) as total_rub,
+      COALESCE(SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(b.amount_rub, COALESCE(b.ticket_count, 1) * COALESCE(e.price_rub, 990)) ELSE 0 END), 0) as total_rub,
       COALESCE(SUM(CASE WHEN b.payment_method = 'bonus_1000' THEN 1000 ELSE 0 END), 0) as total_pnc,
-      count(*) as total_bookings
+      COALESCE(SUM(COALESCE(b.ticket_count, 1)), 0) as total_bookings
     FROM bookings b
     JOIN events e ON b.event_id = e.id
     WHERE b.status = 'confirmed' ${timeConditionBookings}
@@ -616,7 +620,7 @@ adminRouter.get('/analytics', (req, res) => {
   const bookingsTimeline = db.prepare(`
     SELECT 
       strftime('${groupBy}', b.created_at, 'localtime') as time_slot,
-      SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(e.price_rub, 990) ELSE 0 END) as revenue_rub
+      SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(b.amount_rub, COALESCE(b.ticket_count, 1) * COALESCE(e.price_rub, 990)) ELSE 0 END) as revenue_rub
     FROM bookings b
     JOIN events e ON b.event_id = e.id
     WHERE b.status = 'confirmed' ${timeConditionBookings}

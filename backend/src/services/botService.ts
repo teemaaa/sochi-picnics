@@ -245,6 +245,42 @@ export async function initTelegramBot(): Promise<Bot | null> {
           return ctx.answerCallbackQuery({ text: 'У вас нет прав администратора', show_alert: true });
         }
 
+        const reasonKeyboard = new InlineKeyboard()
+          .text('🔍 Чек не читается', `rej_res_${bookingId}_unread`)
+          .row()
+          .text('💳 Перевод не поступил', `rej_res_${bookingId}_nopay`)
+          .row()
+          .text('⚠️ Неверная сумма', `rej_res_${bookingId}_wrongsum`)
+          .row()
+          .text('❌ Отклонить без причины', `rej_res_${bookingId}_none`);
+
+        await ctx.answerCallbackQuery({ text: 'Выберите причину отклонения' });
+        try {
+          await ctx.editMessageReplyMarkup({ reply_markup: reasonKeyboard });
+        } catch {}
+      });
+
+      bot.callbackQuery(/^rej_res_(\d+)_(unread|nopay|wrongsum|none)$/, async (ctx) => {
+        const bookingId = parseInt(ctx.match[1], 10);
+        const code = ctx.match[2];
+        const from = ctx.from;
+        const adminUsernames = (process.env.ADMIN_USERNAMES || '')
+          .split(',')
+          .map(u => u.trim().replace(/^@/, '').toLowerCase());
+        const isAdmin = from.username && adminUsernames.includes(from.username.toLowerCase());
+
+        if (!isAdmin) {
+          return ctx.answerCallbackQuery({ text: 'У вас нет прав администратора', show_alert: true });
+        }
+
+        const reasonMap: Record<string, string> = {
+          unread: 'Чек не читается / размыт',
+          nopay: 'Перевод по СБП не поступил на указанный счет',
+          wrongsum: 'Сумма перевода не совпадает со стоимостью билетов',
+          none: 'Не указана'
+        };
+        const reason = reasonMap[code] || 'Не указана';
+
         const booking = db.prepare(`
           SELECT b.*, u.telegram_id, e.title as event_title, e.date as event_date
           FROM bookings b
@@ -254,23 +290,24 @@ export async function initTelegramBot(): Promise<Bot | null> {
         `).get(bookingId) as any;
 
         if (booking) {
-          db.prepare("UPDATE bookings SET status = 'rejected' WHERE id = ?").run(bookingId);
+          db.prepare("UPDATE bookings SET status = 'rejected', rejection_reason = ? WHERE id = ?").run(reason, bookingId);
           if (booking.telegram_id) {
             try {
               await bot.api.sendMessage(
                 booking.telegram_id,
-                `❌ <b>Ваша квитанция на ${booking.event_title} (${booking.event_date}) отклонена.</b>\n` +
-                `Пожалуйста, свяжитесь с организатором @Olegkabakov для уточнения деталей.`,
+                `❌ <b>Ваша квитанция на ${booking.event_title} (${booking.event_date}) отклонена.</b>\n\n` +
+                `<b>Причина:</b> ${reason}\n\n` +
+                `Пожалуйста, проверьте квитанцию или свяжитесь с организатором @Olegkabakov для уточнения.`,
                 { parse_mode: 'HTML' }
               );
             } catch {}
           }
         }
 
-        await ctx.answerCallbackQuery({ text: 'Заявка отклонена' });
+        await ctx.answerCallbackQuery({ text: `Отклонено: ${reason}` });
         try {
           await ctx.editMessageCaption({
-            caption: (ctx.msg?.caption || '') + `\n\n❌ <b>ОТКЛОНЕНО</b> администратором @${from.username}`,
+            caption: (ctx.msg?.caption || '') + `\n\n❌ <b>ОТКЛОНЕНО</b> администратором @${from.username}\n<b>Причина:</b> ${reason}`,
             parse_mode: 'HTML',
           });
         } catch {}
@@ -303,7 +340,9 @@ export async function sendReceiptToAdmins(
   residentContact: string,
   eventDate: string,
   priceRub: number,
-  receiptUrl: string
+  receiptUrl: string,
+  ticketCount: number = 1,
+  secondGuestName?: string
 ) {
   if (!botInstance) {
     console.warn('⚠️ Telegram bot instance is not initialized, cannot send receipt notification');
@@ -340,7 +379,9 @@ export async function sendReceiptToAdmins(
     `🔔 <b>НОВАЯ ОПЛАТА ПО СБП НА ПРОВЕРКУ!</b>\n\n` +
     `👤 <b>Участник:</b> ${residentName} (${residentContact})\n` +
     `📅 <b>Дата пикника:</b> ${eventDate}\n` +
-    `💰 <b>Сумма:</b> ${priceRub.toLocaleString('ru-RU')} ₽\n` +
+    `🎟️ <b>Билетов:</b> ${ticketCount || 1} шт\n` +
+    (secondGuestName ? `👥 <b>Второй гость:</b> ${secondGuestName}\n` : '') +
+    `💰 <b>Сумма перевода:</b> ${priceRub.toLocaleString('ru-RU')} ₽\n` +
     `🆔 <b>Заявка:</b> #${bookingId}\n` +
     `📎 <a href="${receiptFullUrl}">Открыть чек / квитанцию</a>\n\n` +
     `Проверьте квитанцию и подтвердите участие:`;

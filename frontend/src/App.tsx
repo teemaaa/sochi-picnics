@@ -5,16 +5,17 @@ import { PicnicView } from './views/PicnicView';
 import { ResidentsView } from './views/ResidentsView';
 import { ProfileView } from './views/ProfileView';
 import { ReviewsPhotosView } from './views/ReviewsPhotosView';
+import { PartnersView } from './views/PartnersView';
 import { AdminView } from './views/AdminView';
 import { OnboardingModal } from './views/OnboardingModal';
 import { WebAuthModal } from './views/WebAuthModal';
 import { ResidentCardModal } from './components/ResidentCardModal';
-import { Flame, Users, User as UserIcon, ShieldCheck, Camera } from 'lucide-react';
+import { Flame, Users, User as UserIcon, ShieldCheck, Camera, Handshake } from 'lucide-react';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [botUsername, setBotUsername] = useState('PicnicSochi_bot');
-  const [activeTab, setActiveTab] = useState<'picnic' | 'residents' | 'profile' | 'reviews' | 'admin'>('picnic');
+  const [activeTab, setActiveTab] = useState<'picnic' | 'residents' | 'profile' | 'reviews' | 'partners' | 'admin'>('picnic');
   const [selectedResidentCard, setSelectedResidentCard] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const [showWebAuth, setShowWebAuth] = useState(false);
@@ -68,7 +69,7 @@ export const App: React.FC = () => {
       try {
         const stats = await api.getStatsSummary();
         if (!isMounted) return;
-        const count = stats.totalUsersCount;
+        const count = stats.completedResidentsCount || stats.totalUsersCount;
         setTotalRegisteredCount(prev => {
           if (prev !== null && count > prev) {
             playChimeSound();
@@ -197,12 +198,35 @@ export const App: React.FC = () => {
 
   const isAdmin = user?.role === 'admin';
 
+  const isProfileIncomplete = Boolean(
+    user && (
+      !user.onboarding_completed ||
+      user.onboarding_completed === 0 ||
+      !user.niche?.trim() ||
+      !user.requests?.trim() ||
+      !user.offers?.trim()
+    )
+  );
+
   if (loading) {
     return (
       <div className="min-h-screen bg-[#0D0F12] flex flex-col items-center justify-center text-white p-4">
         <div className="w-10 h-10 border-2 border-[#D4AF37] border-t-transparent rounded-full animate-spin mb-3" />
         <div className="text-xs font-bold text-[#F3E5AB] tracking-widest uppercase">
           Пикники Сочи
+        </div>
+      </div>
+    );
+  }
+
+  if (isProfileIncomplete && user) {
+    return (
+      <div className="min-h-screen bg-[#07080A] flex justify-center text-white antialiased font-sans">
+        <div className="w-full max-w-[480px] min-h-screen bg-[#0D0F12] flex flex-col relative shadow-2xl border-x border-white/5">
+          <OnboardingModal
+            user={user}
+            onCompleted={handleUserUpdated}
+          />
         </div>
       </div>
     );
@@ -279,6 +303,7 @@ export const App: React.FC = () => {
             <PicnicView 
               user={user} 
               onUserUpdated={handleUserUpdated} 
+              onOpenPartners={() => setActiveTab('partners')}
             />
           )}
 
@@ -294,6 +319,10 @@ export const App: React.FC = () => {
             <ReviewsPhotosView user={user} />
           )}
 
+          {activeTab === 'partners' && user && (
+            <PartnersView />
+          )}
+
           {activeTab === 'admin' && user && isAdmin && (
             <AdminView 
               user={user} 
@@ -306,7 +335,7 @@ export const App: React.FC = () => {
           )}
         </main>
 
-        {/* Bottom Navigation (4 tabs for all users) */}
+        {/* Bottom Navigation (5 tabs for all users) */}
         {user && (
           <nav className="fixed bottom-0 left-0 right-0 z-40 flex justify-center pointer-events-none">
             <div className="w-full max-w-[480px] bg-[#121418]/95 backdrop-blur-lg border-t border-[#D4AF37]/25 px-2 py-2 flex items-center justify-around pointer-events-auto shadow-2xl">
@@ -349,7 +378,7 @@ export const App: React.FC = () => {
                 <span className="text-[10px] tracking-tight">Профиль</span>
               </button>
 
-              {/* Tab 4: 📸 Отзывы и Фото (Новая вкладка вместо Админки) */}
+              {/* Tab 4: 📸 Отзывы и Фото */}
               <button
                 onClick={() => setActiveTab('reviews')}
                 className={`flex-1 py-1 flex flex-col items-center justify-center transition-all cursor-pointer ${
@@ -359,7 +388,20 @@ export const App: React.FC = () => {
                 }`}
               >
                 <Camera className={`w-5 h-5 mb-0.5 ${activeTab === 'reviews' ? 'text-[#D4AF37]' : ''}`} />
-                <span className="text-[10px] tracking-tight">Отзывы и Фото</span>
+                <span className="text-[10px] tracking-tight">Отзывы</span>
+              </button>
+
+              {/* Tab 5: 🤝 Партнёрам */}
+              <button
+                onClick={() => setActiveTab('partners')}
+                className={`flex-1 py-1 flex flex-col items-center justify-center transition-all cursor-pointer ${
+                  activeTab === 'partners'
+                    ? 'text-[#F3E5AB] font-bold scale-105'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+              >
+                <Handshake className={`w-5 h-5 mb-0.5 ${activeTab === 'partners' ? 'text-[#D4AF37]' : ''}`} />
+                <span className="text-[10px] tracking-tight">Партнёрам</span>
               </button>
             </div>
           </nav>

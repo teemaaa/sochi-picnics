@@ -5,7 +5,7 @@ import {
   ShieldCheck, Check, X, Calendar, Trophy, Users,
   Flame, Plus, RefreshCw, Eye, Sparkles, ExternalLink,
   ChevronDown, ChevronUp, Gift, Award, Send, Folder, Trash2, CheckCircle2, Mic,
-  ZoomIn, ZoomOut, Download, RotateCcw, Search, Edit3, TrendingUp
+  ZoomIn, ZoomOut, Download, RotateCcw, Search, Edit3, TrendingUp, AlertCircle
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
@@ -34,6 +34,11 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
   const [selectedReceipt, setSelectedReceipt] = useState<string | null>(null);
   const [receiptZoom, setReceiptZoom] = useState<number>(1);
   const [actionMessage, setActionMessage] = useState<string | null>(null);
+
+  // Rejection modal state
+  const [rejectingBooking, setRejectingBooking] = useState<BookingAdminItem | null>(null);
+  const [selectedRejectReason, setSelectedRejectReason] = useState<string>('🔍 Чек не читается / размыт');
+  const [customRejectReason, setCustomRejectReason] = useState<string>('');
 
   // Raffle State (Пункт 4)
   const [raffleEventId, setRaffleEventId] = useState<number | null>(null);
@@ -146,16 +151,29 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
     }
   };
 
-  // 2. Reject Booking
-  const handleReject = async (id: number) => {
+  // 2. Reject Booking with Reason
+  const handleOpenRejectModal = (b: BookingAdminItem) => {
+    setRejectingBooking(b);
+    setSelectedRejectReason('🔍 Чек не читается / размыт');
+    setCustomRejectReason('');
+  };
+
+  const handleConfirmReject = async () => {
+    if (!rejectingBooking) return;
     try {
-      const res = await api.adminRejectBooking(id);
-      setActionMessage('Заявка отклонена.');
+      const reasonToSubmit = selectedRejectReason === 'custom'
+        ? (customRejectReason.trim() || 'Оплата не подтверждена')
+        : selectedRejectReason;
+      await api.adminRejectBooking(rejectingBooking.id, reasonToSubmit);
+      setActionMessage(`Заявка отклонена: ${reasonToSubmit}`);
       setTimeout(() => setActionMessage(null), 3000);
+      setRejectingBooking(null);
+      setCustomRejectReason('');
       loadData();
       if (onReceiptsUpdated) onReceiptsUpdated();
-    } catch (err) {
+    } catch (err: any) {
       console.error(err);
+      alert(err?.response?.data?.error || 'Ошибка отклонения заявки');
     }
   };
 
@@ -599,8 +617,20 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                       </div>
                       <div className="flex justify-between">
                         <span className="text-neutral-400">Сумма:</span>
-                        <span className="text-white font-bold">{b.event_price || 990} ₽</span>
+                        <span className="text-white font-bold">{b.amount_rub || b.event_price || 990} ₽</span>
                       </div>
+                      {(b.ticket_count && b.ticket_count > 1) ? (
+                        <div className="flex justify-between text-amber-400 font-bold text-xs">
+                          <span>Билетов:</span>
+                          <span>🎟️ {b.ticket_count} шт</span>
+                        </div>
+                      ) : null}
+                      {b.second_guest_name && (
+                        <div className="flex justify-between text-neutral-300 text-xs">
+                          <span className="text-neutral-400">Второй гость:</span>
+                          <span className="text-[#F3E5AB] font-semibold">{b.second_guest_name}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between">
                         <span className="text-neutral-400">Способ:</span>
                         <span className="text-[#D4AF37] font-semibold">
@@ -635,7 +665,7 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                     {/* Actions */}
                     <div className="flex gap-2 pt-1">
                       <button
-                        onClick={() => handleReject(b.id)}
+                        onClick={() => handleOpenRejectModal(b)}
                         className="flex-1 py-2.5 rounded-xl bg-red-950/60 hover:bg-red-900 border border-red-500/40 text-red-300 text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                       >
                         <X className="w-4 h-4" />
@@ -705,8 +735,20 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                       </div>
                       <div className="flex justify-between">
                         <span className="text-neutral-400">Сумма:</span>
-                        <span className="text-white font-bold">{b.event_price || 990} ₽</span>
+                        <span className="text-white font-bold">{b.amount_rub || b.event_price || 990} ₽</span>
                       </div>
+                      {(b.ticket_count && b.ticket_count > 1) ? (
+                        <div className="flex justify-between text-amber-400 font-bold text-xs">
+                          <span>Билетов:</span>
+                          <span>🎟️ {b.ticket_count} шт</span>
+                        </div>
+                      ) : null}
+                      {b.second_guest_name && (
+                        <div className="flex justify-between text-neutral-300 text-xs">
+                          <span className="text-neutral-400">Второй гость:</span>
+                          <span className="text-[#F3E5AB] font-semibold">{b.second_guest_name}</span>
+                        </div>
+                      )}
                       <div className="flex justify-between">
                         <span className="text-neutral-400">Способ:</span>
                         <span className="text-[#D4AF37] font-semibold">
@@ -1799,6 +1841,102 @@ export const AdminView: React.FC<Props> = ({ user, onReceiptsUpdated }) => {
                 }}
                 className="max-h-[68vh] object-contain rounded-xl shadow-xl transition-all select-none"
               />
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Rejection Reason Modal */}
+      {rejectingBooking && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-sm rounded-2xl bg-[#181B20] border border-red-500/40 p-5 space-y-4 shadow-2xl">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-bold text-white flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-red-400" />
+                <span>Причина отклонения</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setRejectingBooking(null)}
+                className="text-neutral-400 hover:text-white p-1 rounded-lg hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="p-2.5 rounded-xl bg-black/40 border border-white/5 text-xs text-neutral-300 space-y-1">
+              <div>
+                Участник: <span className="font-bold text-white">{rejectingBooking.user_name}</span>
+              </div>
+              <div>
+                Сумма: <span className="font-bold text-[#F3E5AB]">{rejectingBooking.amount_rub || rejectingBooking.event_price || 990} ₽</span>
+                {rejectingBooking.ticket_count && rejectingBooking.ticket_count > 1 ? ` (${rejectingBooking.ticket_count} билета)` : ''}
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <div className="text-[11px] text-neutral-400 font-semibold">
+                Выберите причину для отправки в бот участнику:
+              </div>
+              {[
+                '🔍 Чек не читается / размыт',
+                '💳 Перевод не поступил на счет',
+                '⚠️ Сумма перевода не совпадает',
+                '❌ Оплата не подтверждена'
+              ].map((reason) => (
+                <button
+                  key={reason}
+                  type="button"
+                  onClick={() => setSelectedRejectReason(reason)}
+                  className={`w-full py-2 px-3 rounded-xl text-xs font-semibold text-left transition-all border cursor-pointer ${
+                    selectedRejectReason === reason
+                      ? 'bg-red-500/20 border-red-500 text-white font-bold'
+                      : 'bg-black/30 border-white/5 text-neutral-300 hover:border-white/20'
+                  }`}
+                >
+                  {reason}
+                </button>
+              ))}
+
+              <button
+                type="button"
+                onClick={() => setSelectedRejectReason('custom')}
+                className={`w-full py-2 px-3 rounded-xl text-xs font-semibold text-left transition-all border cursor-pointer ${
+                  selectedRejectReason === 'custom'
+                    ? 'bg-red-500/20 border-red-500 text-white font-bold'
+                    : 'bg-black/30 border-white/5 text-neutral-300 hover:border-white/20'
+                }`}
+              >
+                ✍️ Своя причина...
+              </button>
+
+              {selectedRejectReason === 'custom' && (
+                <input
+                  type="text"
+                  value={customRejectReason}
+                  onChange={(e) => setCustomRejectReason(e.target.value)}
+                  placeholder="Укажите причину для участника..."
+                  className="w-full px-3 py-2 rounded-xl bg-black/60 border border-white/20 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-red-500"
+                  autoFocus
+                />
+              )}
+            </div>
+
+            <div className="flex gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRejectingBooking(null)}
+                className="flex-1 py-2.5 rounded-xl bg-white/5 hover:bg-white/10 text-xs font-semibold text-neutral-300 cursor-pointer"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmReject}
+                className="flex-1 py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white text-xs font-bold shadow-lg shadow-red-600/30 cursor-pointer"
+              >
+                Отклонить чек
+              </button>
             </div>
           </div>
         </div>

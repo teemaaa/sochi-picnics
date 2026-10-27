@@ -112,7 +112,7 @@ authRouter.get('/config', (_req, res) => {
   });
 });
 
-async function processReferralCredit(userId: number, referrerId?: number | null) {
+async function processReferralLink(userId: number, referrerId?: number | null) {
   if (!referrerId || referrerId === userId) return;
   try {
     const targetUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
@@ -127,8 +127,28 @@ async function processReferralCredit(userId: number, referrerId?: number | null)
       return;
     }
 
-    // Link user to referrer
+    // Link user to referrer (bonus will be awarded ONLY when targetUser completes onboarding!)
     db.prepare('UPDATE users SET referred_by_id = ? WHERE id = ?').run(referrer.id, userId);
+  } catch (err) {
+    console.warn('Error processing referral link:', err);
+  }
+}
+
+export async function awardReferralBonusOnboarding(userId: number) {
+  try {
+    const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
+    if (!user || !user.referred_by_id) return;
+
+    const referrer = db.prepare('SELECT * FROM users WHERE id = ?').get(user.referred_by_id) as any;
+    if (!referrer) return;
+
+    // Check if bonus was already awarded for this referred user
+    const existingTx = db.prepare(`
+      SELECT id FROM bonus_transactions 
+      WHERE user_id = ? AND reason LIKE ?
+    `).get(referrer.id, `%ID: ${userId}%`) as any;
+
+    if (existingTx) return;
 
     // Award +100 bonuses to referrer
     db.prepare(`
@@ -138,31 +158,33 @@ async function processReferralCredit(userId: number, referrerId?: number | null)
       WHERE id = ?
     `).run(referrer.id);
 
-    if (referrer.bonus_balance + 100 >= 1000 && !referrer.status_1) {
-      db.prepare('UPDATE users SET status_1 = 1 WHERE id = ?').run(referrer.id);
-    }
+    const newBalance = (referrer.bonus_balance || 0) + 100;
 
     db.prepare(`
       INSERT INTO bonus_transactions (user_id, amount, reason, type)
-      VALUES (?, 100, 'Бонус за приглашение нового резидента', 'referral')
-    `).run(referrer.id);
+      VALUES (?, 100, ?, 'referral')
+    `).run(referrer.id, `Бонус +100 PNC за заполнение анкеты резидентом ${user.full_name} (ID: ${userId})`);
 
-    // Notify referrer via Telegram bot if possible
+    // Recalculate referrer partner statuses
+    const { updateUserStatuses } = await import('../services/bonusService.js');
+    updateUserStatuses(referrer.id);
+
+    // Notify referrer via Telegram bot
     if (referrer.telegram_id && !referrer.telegram_id.startsWith('web_')) {
       const { getBotInstance } = await import('../services/botService.js');
       const bot = getBotInstance();
       if (bot) {
-        const residentName = targetUser.full_name || targetUser.username || targetUser.contact || 'Новый участник';
-        let text = `🎉 <b>По вашей ссылке зарегистрировался новый резидент:</b> ${residentName}!\n` +
-                   `💰 Вам начислено <b>+100 бонусов</b>. Текущий баланс: <b>${referrer.bonus_balance + 100} бонусов</b>.`;
-        if (referrer.bonus_balance + 100 >= 1000) {
-          text += `\n\n🏅 <b>Поздравляем!</b> Вы набрали 1 000 бонусов и получили <b>СТАТУС-1</b>, а также <b>1 бесплатное посещение пикника</b>!`;
+        let text = `🎉 <b>Ваш приглашенный участник заполнил анкету!</b>\n` +
+                   `👤 <b>${user.full_name}</b> присоединился к клубу.\n` +
+                   `💰 Вам начислено <b>+100 PNC бонусов</b>. Текущий баланс: <b>${newBalance} PNC</b>.`;
+        if (newBalance >= 1000) {
+          text += `\n\n🏅 <b>Поздравляем!</b> Вы набрали 1 000 бонусов и получили <b>1 бесплатное посещение пикника</b>!`;
         }
         await bot.api.sendMessage(referrer.telegram_id, text, { parse_mode: 'HTML' });
       }
     }
   } catch (err) {
-    console.warn('Error processing referral credit:', err);
+    console.warn('Error awarding referral bonus on onboarding:', err);
   }
 }
 
@@ -199,7 +221,7 @@ authRouter.post('/me', (req, res) => {
           existing.role = 'admin';
         }
         if (referrerId && !existing.referred_by_id) {
-          processReferralCredit(existing.id, Number(referrerId));
+          processReferralLink(existing.id, Number(referrerId));
         }
         return res.json({
           user: existing,
@@ -218,7 +240,7 @@ authRouter.post('/me', (req, res) => {
           existing.role = 'admin';
         }
         if (referrerId && !existing.referred_by_id) {
-          processReferralCredit(existing.id, Number(referrerId));
+          processReferralLink(existing.id, Number(referrerId));
         }
         return res.json({
           user: existing,
@@ -282,7 +304,7 @@ authRouter.post('/me', (req, res) => {
 
       user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
       if (referrerId) {
-        processReferralCredit(user.id, Number(referrerId));
+        processReferralLink(user.id, Number(referrerId));
       }
     } else {
       // Update role if changed to admin
@@ -299,7 +321,7 @@ authRouter.post('/me', (req, res) => {
         user.username = username;
       }
       if (referrerId && !user.referred_by_id) {
-        processReferralCredit(user.id, Number(referrerId));
+        processReferralLink(user.id, Number(referrerId));
       }
     }
 
@@ -399,7 +421,7 @@ authRouter.post('/web-login', (req, res) => {
   }
 
   if (referrerId && !user.referred_by_id) {
-    processReferralCredit(user.id, Number(referrerId));
+    processReferralLink(user.id, Number(referrerId));
   }
 
   return res.json({

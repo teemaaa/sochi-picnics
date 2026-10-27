@@ -79,6 +79,10 @@ bookingsRouter.post('/create', async (req, res) => {
     return res.status(400).json({ error: 'Вы уже записаны на этот пикник!' });
   }
 
+  const ticketCount = Math.max(1, Number(req.body.ticketCount || 1));
+  const secondGuestName = (req.body.secondGuestName || '').trim() || null;
+  const amountRub = (Number(event.price_rub) || 990) * ticketCount;
+
   // Payment Option A: Pay with 1000 Bonuses
   if (paymentMethod === 'bonus_1000') {
     if ((user.bonus_balance || 0) < 1000) {
@@ -112,13 +116,16 @@ bookingsRouter.post('/create', async (req, res) => {
     let bookingId: number;
     if (existing) {
       db.prepare(`
-        UPDATE bookings SET payment_method = 'bonus_1000', status = 'confirmed', receipt_url = NULL WHERE id = ?
+        UPDATE bookings 
+        SET payment_method = 'bonus_1000', status = 'confirmed', receipt_url = NULL, 
+            ticket_count = 1, amount_rub = 0, second_guest_name = NULL 
+        WHERE id = ?
       `).run(existing.id);
       bookingId = existing.id;
     } else {
       const ins = db.prepare(`
-        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status)
-        VALUES (?, ?, 'bonus_1000', NULL, 'confirmed')
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status, ticket_count, amount_rub, second_guest_name)
+        VALUES (?, ?, 'bonus_1000', NULL, 'confirmed', 1, 0, NULL)
       `).run(eventId, userId);
       bookingId = Number(ins.lastInsertRowid);
     }
@@ -140,14 +147,17 @@ bookingsRouter.post('/create', async (req, res) => {
     let bookingId: number;
     if (existing) {
       db.prepare(`
-        UPDATE bookings SET payment_method = 'sbp', receipt_url = ?, status = 'pending_verification' WHERE id = ?
-      `).run(receiptUrl, existing.id);
+        UPDATE bookings 
+        SET payment_method = 'sbp', receipt_url = ?, status = 'pending_verification',
+            ticket_count = ?, amount_rub = ?, second_guest_name = ?
+        WHERE id = ?
+      `).run(receiptUrl, ticketCount, amountRub, secondGuestName, existing.id);
       bookingId = existing.id;
     } else {
       const ins = db.prepare(`
-        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status)
-        VALUES (?, ?, 'sbp', ?, 'pending_verification')
-      `).run(eventId, userId, receiptUrl);
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status, ticket_count, amount_rub, second_guest_name)
+        VALUES (?, ?, 'sbp', ?, 'pending_verification', ?, ?, ?)
+      `).run(eventId, userId, receiptUrl, ticketCount, amountRub, secondGuestName);
       bookingId = Number(ins.lastInsertRowid);
     }
 
@@ -158,8 +168,10 @@ bookingsRouter.post('/create', async (req, res) => {
         user.full_name,
         user.contact || `@${user.username || 'user'}`,
         event.date,
-        event.price_rub || 990,
-        receiptUrl
+        amountRub,
+        receiptUrl,
+        ticketCount,
+        secondGuestName || undefined
       ).catch(e => console.error('Failed to notify admins of receipt in promise:', e));
     } catch (pushErr) {
       console.error('Failed to dispatch sendReceiptToAdmins:', pushErr);

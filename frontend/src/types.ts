@@ -113,6 +113,10 @@ export interface BookingAdminItem {
   payment_method: string;
   receipt_url: string | null;
   status: 'pending_verification' | 'pending' | 'confirmed' | 'rejected';
+  ticket_count?: number;
+  amount_rub?: number;
+  second_guest_name?: string | null;
+  rejection_reason?: string | null;
   created_at: string;
 }
 

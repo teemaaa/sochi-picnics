@@ -44,7 +44,12 @@ export function updateUserStatuses(userId: number): UserPartnerStats {
   const isStatus1 = streak >= 3 || totalAttended >= 3;
 
   // 2. Direct Referrals Count (Level 1) -> Status 2 (10+) & Status 3 (100+)
-  const ref1Row = db.prepare('SELECT count(*) as c FROM users WHERE referred_by_id = ?').get(userId) as any;
+  const ref1Row = db.prepare(`
+    SELECT count(*) as c FROM users 
+    WHERE referred_by_id = ? 
+      AND onboarding_completed = 1 
+      AND TRIM(COALESCE(requests, '')) != ''
+  `).get(userId) as any;
   const ref1Count = ref1Row?.c || 0;
   const isStatus2 = ref1Count >= 10;
   const isStatus3 = ref1Count >= 100;
@@ -52,8 +57,12 @@ export function updateUserStatuses(userId: number): UserPartnerStats {
   // 3. Deep Referral Network (Level 1 + Level 2) -> Status Network Master (1000+)
   const networkRow = db.prepare(`
     SELECT count(*) as c FROM users 
-    WHERE referred_by_id = ? 
-       OR referred_by_id IN (SELECT id FROM users WHERE referred_by_id = ?)
+    WHERE onboarding_completed = 1 
+      AND TRIM(COALESCE(requests, '')) != ''
+      AND (
+        referred_by_id = ? 
+        OR referred_by_id IN (SELECT id FROM users WHERE referred_by_id = ?)
+      )
   `).get(userId, userId) as any;
   const networkCount = networkRow?.c || 0;
   const isNetworkMaster = networkCount >= 1000;
@@ -111,7 +120,8 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
   // Recalculate buyer statuses (e.g. Status 1)
   updateUserStatuses(booking.buyer_id);
 
-  const priceRub = Number(booking.price_rub) || 990;
+  const ticketCount = Number(booking.ticket_count) || 1;
+  const priceRub = Number(booking.amount_rub) || (ticketCount * (Number(booking.price_rub) || 990));
   const bot = getBotInstance();
 
   // 3. Level 1 Referrer Bonus (5% if referrer has 100+ invites)
@@ -211,8 +221,10 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
         `🎉 <b>Оплата подтверждена!</b>\n\n` +
         `Вы добавлены в официальный список участников Банного Пикника:\n` +
         `📅 <b>Дата:</b> ${booking.event_date}\n` +
-        `🔥 <b>Мероприятие:</b> ${booking.event_title}\n\n` +
-        `До встречи на банном пикнике!`,
+        `🔥 <b>Мероприятие:</b> ${booking.event_title}\n` +
+        `🎟️ <b>Количество билетов:</b> ${ticketCount} шт\n` +
+        (booking.second_guest_name ? `👥 <b>Второй гость:</b> ${booking.second_guest_name}\n` : '') +
+        `\nДо встречи на банном пикнике!`,
         { parse_mode: 'HTML' }
       );
     } catch (e) {

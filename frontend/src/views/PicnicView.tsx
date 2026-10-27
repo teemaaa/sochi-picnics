@@ -3,17 +3,18 @@ import { User, PicnicEvent, Attendee } from '../types';
 import { api } from '../services/api';
 import {
   Calendar, MapPin, Clock, Users, Flame, Gift, Copy, Check,
-  Upload, CheckCircle, AlertCircle, Send, Sparkles, Trophy, Share2, ShieldCheck
+  Upload, CheckCircle, AlertCircle, Send, Sparkles, Trophy, Share2, ShieldCheck, Handshake
 } from 'lucide-react';
 
 interface Props {
   user: User;
   onUserUpdated: (user: User) => void;
   onOpenAdmin?: () => void;
+  onOpenPartners?: () => void;
   pendingReceiptsCount?: number;
 }
 
-export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, pendingReceiptsCount = 0 }) => {
+export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, onOpenPartners, pendingReceiptsCount = 0 }) => {
   const [events, setEvents] = useState<PicnicEvent[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [loading, setLoading] = useState(true);
@@ -23,6 +24,8 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
   const [copiedRef, setCopiedRef] = useState(false);
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
+  const [ticketCount, setTicketCount] = useState<number>(1);
+  const [secondGuestName, setSecondGuestName] = useState<string>('');
   const [submitting, setSubmitting] = useState(false);
   const [bookingMessage, setBookingMessage] = useState<{ text: string; isError?: boolean } | null>(null);
 
@@ -154,12 +157,16 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
         eventId: currentEvent.id,
         userId: user.id,
         paymentMethod: 'sbp',
-        receiptUrl: uploadRes.receipt_url
+        receiptUrl: uploadRes.receipt_url,
+        ticketCount,
+        secondGuestName: ticketCount > 1 && secondGuestName.trim() ? secondGuestName.trim() : undefined
       });
 
       setBookingMessage({ text: res.message || 'Квитанция отправлена на проверку!' });
       setReceiptBase64(null);
       setReceiptPreview(null);
+      setTicketCount(1);
+      setSecondGuestName('');
       loadEvents();
     } catch (err: any) {
       console.error(err);
@@ -347,6 +354,34 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
                   🎁 Выиграл бесплатную проходку на следующую встречу ({currentEvent.raffle_winner.next_event_date ? formatDateLabel(currentEvent.raffle_winner.next_event_date).full : 'следующий пикник'}) — уже в списке участников!
                 </div>
               </div>
+            </div>
+          )}
+
+          {/* Кнопка "Партнёрам и инвесторам" */}
+          {onOpenPartners && (
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={onOpenPartners}
+                className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#D4AF37]/25 via-[#F3E5AB]/20 to-[#AA7C11]/25 hover:from-[#D4AF37]/35 hover:to-[#AA7C11]/35 border border-[#D4AF37]/70 text-[#F3E5AB] font-bold text-xs flex items-center justify-between shadow-lg shadow-[#D4AF37]/15 transition-all cursor-pointer group active:scale-[0.98]"
+              >
+                <div className="flex items-center gap-2.5">
+                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-[#D4AF37] to-[#AA7C11] flex items-center justify-center text-black shadow">
+                    <Handshake className="w-4 h-4 fill-black text-black" />
+                  </div>
+                  <div className="text-left">
+                    <div className="font-extrabold text-white text-xs tracking-wide">
+                      🤝 ПАРТНЁРАМ И ИНВЕСТОРАМ
+                    </div>
+                    <div className="text-[10px] text-neutral-300 font-normal">
+                      Материалы, презентации и сотрудничество
+                    </div>
+                  </div>
+                </div>
+                <span className="text-[10px] font-black text-[#D4AF37] uppercase bg-black/50 px-2 py-1 rounded-lg border border-[#D4AF37]/30">
+                  Открыть →
+                </span>
+              </button>
             </div>
           )}
         </div>
@@ -575,6 +610,61 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
                     <span className="text-neutral-400">Получатель:</span>
                     <span className="text-neutral-200">{currentEvent.sbp_recipient || 'Любовь К.'}</span>
                   </div>
+                </div>
+
+                {/* Ticket Calculator & Dual Booking */}
+                <div className="p-3.5 rounded-xl bg-black/40 border border-white/10 space-y-2.5">
+                  <div className="flex items-center justify-between">
+                    <div>
+                      <span className="text-xs text-white font-bold block">Количество билетов</span>
+                      <span className="text-[10px] text-neutral-400">
+                        {ticketCount === 1 ? '1 участник' : `${ticketCount} участника`}
+                      </span>
+                    </div>
+                    <div className="flex items-center gap-2 bg-[#14161A] p-1 rounded-xl border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setTicketCount(prev => Math.max(1, prev - 1))}
+                        disabled={ticketCount <= 1}
+                        className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-white/10 text-white font-black text-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                      >
+                        -
+                      </button>
+                      <span className="w-6 text-center text-xs font-black text-[#F3E5AB]">
+                        {ticketCount}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTicketCount(prev => Math.min(5, prev + 1))}
+                        disabled={ticketCount >= 5}
+                        className="w-7 h-7 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-30 disabled:hover:bg-white/10 text-white font-black text-sm flex items-center justify-center transition-colors cursor-pointer active:scale-95"
+                      >
+                        +
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between pt-2 border-t border-white/5 text-xs">
+                    <span className="text-neutral-400 font-medium">Итого к переводу по СБП:</span>
+                    <span className="text-sm font-extrabold text-[#D4AF37]">
+                      {(ticketCount * (currentEvent.price_rub || 990)).toLocaleString('ru-RU')} ₽
+                    </span>
+                  </div>
+
+                  {ticketCount > 1 && (
+                    <div className="pt-2 border-t border-white/5 space-y-1">
+                      <label className="text-[11px] text-[#F3E5AB] font-semibold block">
+                        Имя и фамилия второго гостя:
+                      </label>
+                      <input
+                        type="text"
+                        value={secondGuestName}
+                        onChange={(e) => setSecondGuestName(e.target.value)}
+                        placeholder="Например: Иван Иванов"
+                        className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#D4AF37]/40 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#D4AF37]"
+                      />
+                    </div>
+                  )}
                 </div>
 
                 {/* File Upload for Receipt */}
