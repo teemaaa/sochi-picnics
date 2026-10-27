@@ -171,6 +171,7 @@ export function initDatabase() {
     { table: 'bookings', col: 'ticket_count INTEGER DEFAULT 1' },
     { table: 'bookings', col: 'amount_rub INTEGER DEFAULT 990' },
     { table: 'bookings', col: 'second_guest_name TEXT' },
+    { table: 'bookings', col: 'second_guest_user_id INTEGER' },
     { table: 'bookings', col: 'rejection_reason TEXT' }
   ];
 

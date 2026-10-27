@@ -3,7 +3,7 @@ import { User, PicnicEvent, Attendee } from '../types';
 import { api } from '../services/api';
 import {
   Calendar, MapPin, Clock, Users, Flame, Gift, Copy, Check,
-  Upload, CheckCircle, AlertCircle, Send, Sparkles, Trophy, Share2, ShieldCheck, Handshake
+  Upload, CheckCircle, AlertCircle, Send, Sparkles, Trophy, Share2, ShieldCheck, Handshake, Search, X
 } from 'lucide-react';
 
 interface Props {
@@ -25,9 +25,30 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
   const [receiptBase64, setReceiptBase64] = useState<string | null>(null);
   const [receiptPreview, setReceiptPreview] = useState<string | null>(null);
   const [ticketCount, setTicketCount] = useState<number>(1);
+  const [selectedSecondGuest, setSelectedSecondGuest] = useState<User | null>(null);
   const [secondGuestName, setSecondGuestName] = useState<string>('');
+  const [residentsList, setResidentsList] = useState<User[]>([]);
+  const [loadingResidents, setLoadingResidents] = useState<boolean>(false);
+  const [showGuestSelectorModal, setShowGuestSelectorModal] = useState<boolean>(false);
+  const [guestSearch, setGuestSearch] = useState<string>('');
+  const [customGuestMode, setCustomGuestMode] = useState<boolean>(false);
   const [submitting, setSubmitting] = useState(false);
   const [bookingMessage, setBookingMessage] = useState<{ text: string; isError?: boolean } | null>(null);
+
+  const loadResidentsForGuest = async () => {
+    if (residentsList.length > 0) return;
+    try {
+      setLoadingResidents(true);
+      const res = await api.getResidents();
+      if (res?.residents) {
+        setResidentsList(res.residents.filter(r => r.id !== user.id));
+      }
+    } catch (err) {
+      console.error('Failed to load residents for guest selector:', err);
+    } finally {
+      setLoadingResidents(false);
+    }
+  };
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -159,13 +180,17 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
         paymentMethod: 'sbp',
         receiptUrl: uploadRes.receipt_url,
         ticketCount,
-        secondGuestName: ticketCount > 1 && secondGuestName.trim() ? secondGuestName.trim() : undefined
+        secondGuestUserId: ticketCount > 1 ? selectedSecondGuest?.id : undefined,
+        secondGuestName: ticketCount > 1 
+          ? (selectedSecondGuest ? selectedSecondGuest.full_name : (secondGuestName.trim() || undefined)) 
+          : undefined
       });
 
       setBookingMessage({ text: res.message || 'Квитанция отправлена на проверку!' });
       setReceiptBase64(null);
       setReceiptPreview(null);
       setTicketCount(1);
+      setSelectedSecondGuest(null);
       setSecondGuestName('');
       loadEvents();
     } catch (err: any) {
@@ -354,34 +379,6 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
                   🎁 Выиграл бесплатную проходку на следующую встречу ({currentEvent.raffle_winner.next_event_date ? formatDateLabel(currentEvent.raffle_winner.next_event_date).full : 'следующий пикник'}) — уже в списке участников!
                 </div>
               </div>
-            </div>
-          )}
-
-          {/* Кнопка "Партнёрам и инвесторам" */}
-          {onOpenPartners && (
-            <div className="pt-1">
-              <button
-                type="button"
-                onClick={onOpenPartners}
-                className="w-full py-3 px-4 rounded-2xl bg-gradient-to-r from-[#D4AF37]/25 via-[#F3E5AB]/20 to-[#AA7C11]/25 hover:from-[#D4AF37]/35 hover:to-[#AA7C11]/35 border border-[#D4AF37]/70 text-[#F3E5AB] font-bold text-xs flex items-center justify-between shadow-lg shadow-[#D4AF37]/15 transition-all cursor-pointer group active:scale-[0.98]"
-              >
-                <div className="flex items-center gap-2.5">
-                  <div className="w-7 h-7 rounded-lg bg-gradient-to-tr from-[#D4AF37] to-[#AA7C11] flex items-center justify-center text-black shadow">
-                    <Handshake className="w-4 h-4 fill-black text-black" />
-                  </div>
-                  <div className="text-left">
-                    <div className="font-extrabold text-white text-xs tracking-wide">
-                      🤝 ПАРТНЁРАМ И ИНВЕСТОРАМ
-                    </div>
-                    <div className="text-[10px] text-neutral-300 font-normal">
-                      Материалы, презентации и сотрудничество
-                    </div>
-                  </div>
-                </div>
-                <span className="text-[10px] font-black text-[#D4AF37] uppercase bg-black/50 px-2 py-1 rounded-lg border border-[#D4AF37]/30">
-                  Открыть →
-                </span>
-              </button>
             </div>
           )}
         </div>
@@ -652,17 +649,100 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
                   </div>
 
                   {ticketCount > 1 && (
-                    <div className="pt-2 border-t border-white/5 space-y-1">
-                      <label className="text-[11px] text-[#F3E5AB] font-semibold block">
-                        Имя и фамилия второго гостя:
-                      </label>
-                      <input
-                        type="text"
-                        value={secondGuestName}
-                        onChange={(e) => setSecondGuestName(e.target.value)}
-                        placeholder="Например: Иван Иванов"
-                        className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#D4AF37]/40 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#D4AF37]"
-                      />
+                    <div className="pt-2.5 border-t border-white/5 space-y-2">
+                      <div className="flex items-center justify-between">
+                        <label className="text-[11px] text-[#F3E5AB] font-bold block">
+                          Второй участник (резидент клуба):
+                        </label>
+                        {selectedSecondGuest && (
+                          <span className="text-[10px] text-emerald-400 font-semibold flex items-center gap-1">
+                            <Check className="w-3 h-3" /> Выбран
+                          </span>
+                        )}
+                      </div>
+
+                      {selectedSecondGuest ? (
+                        <div className="p-2.5 rounded-xl bg-black/60 border border-[#D4AF37]/50 flex items-center justify-between gap-2 shadow-md">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            {selectedSecondGuest.avatar_url && !selectedSecondGuest.avatar_url.includes('unsplash') ? (
+                              <img
+                                src={selectedSecondGuest.avatar_url}
+                                alt={selectedSecondGuest.full_name}
+                                className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/40 shrink-0"
+                              />
+                            ) : (
+                              <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-xs text-[#F3E5AB] shrink-0">
+                                {selectedSecondGuest.full_name?.charAt(0)?.toUpperCase() || 'Р'}
+                              </div>
+                            )}
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold text-white truncate">
+                                {selectedSecondGuest.full_name}
+                              </div>
+                              <div className="text-[10px] text-neutral-400 truncate">
+                                {selectedSecondGuest.niche || `@${selectedSecondGuest.username || 'resident'}`}
+                              </div>
+                            </div>
+                          </div>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setSelectedSecondGuest(null);
+                              setSecondGuestName('');
+                              loadResidentsForGuest();
+                              setShowGuestSelectorModal(true);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-[10px] font-bold text-[#D4AF37] border border-white/10 shrink-0 transition-colors cursor-pointer"
+                          >
+                            Изменить
+                          </button>
+                        </div>
+                      ) : customGuestMode ? (
+                        <div className="space-y-1.5">
+                          <input
+                            type="text"
+                            value={secondGuestName}
+                            onChange={(e) => setSecondGuestName(e.target.value)}
+                            placeholder="Имя и фамилия гостя"
+                            className="w-full px-3 py-2 rounded-xl bg-black/60 border border-[#D4AF37]/40 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#D4AF37]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCustomGuestMode(false);
+                              loadResidentsForGuest();
+                              setShowGuestSelectorModal(true);
+                            }}
+                            className="text-[10px] text-[#D4AF37] hover:underline cursor-pointer"
+                          >
+                            ← Выбрать из зарегистрированных в клубе
+                          </button>
+                        </div>
+                      ) : (
+                        <div className="space-y-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              loadResidentsForGuest();
+                              setShowGuestSelectorModal(true);
+                            }}
+                            className="w-full py-2.5 px-3 rounded-xl border border-dashed border-[#D4AF37]/60 hover:border-[#D4AF37] bg-[#D4AF37]/5 text-xs text-[#F3E5AB] font-bold flex items-center justify-center gap-2 transition-all cursor-pointer shadow-sm active:scale-[0.99]"
+                          >
+                            <Users className="w-4 h-4 text-[#D4AF37]" />
+                            <span>🔍 Выбрать профиль участника из клуба</span>
+                          </button>
+                          <div className="text-right">
+                            <button
+                              type="button"
+                              onClick={() => setCustomGuestMode(true)}
+                              className="text-[10px] text-neutral-400 hover:text-white cursor-pointer"
+                            >
+                              или указать имя вручную
+                            </button>
+                          </div>
+                        </div>
+                      )}
                     </div>
                   )}
                 </div>
@@ -883,6 +963,124 @@ export const PicnicView: React.FC<Props> = ({ user, onUserUpdated, onOpenAdmin, 
           </a>
         </div>
       </div>
+
+      {/* Second Guest Selection Modal */}
+      {showGuestSelectorModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/85 backdrop-blur-sm animate-fade-in">
+          <div className="w-full max-w-sm rounded-2xl bg-[#181B20] border border-[#D4AF37]/50 p-4 space-y-3 shadow-2xl flex flex-col max-h-[82vh]">
+            <div className="flex items-center justify-between pb-2 border-b border-white/10">
+              <h3 className="text-xs font-bold text-white flex items-center gap-2">
+                <Users className="w-4 h-4 text-[#D4AF37]" />
+                <span>Выберите второго участника</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowGuestSelectorModal(false)}
+                className="text-neutral-400 hover:text-white p-1 rounded-lg hover:bg-white/5 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Search Input */}
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 text-neutral-400 absolute left-3 top-3" />
+              <input
+                type="text"
+                value={guestSearch}
+                onChange={(e) => setGuestSearch(e.target.value)}
+                placeholder="Поиск по имени или нише..."
+                className="w-full pl-8 pr-3 py-2 rounded-xl bg-black/50 border border-white/10 text-xs text-white placeholder-neutral-500 focus:outline-none focus:border-[#D4AF37]"
+                autoFocus
+              />
+            </div>
+
+            {/* Residents List */}
+            <div className="flex-1 overflow-y-auto space-y-1.5 min-h-[220px] max-h-[50vh] pr-1">
+              {loadingResidents ? (
+                <div className="py-10 text-center text-xs text-neutral-400">
+                  <div className="w-6 h-6 border-2 border-[#D4AF37] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
+                  Загрузка участников клуба...
+                </div>
+              ) : (() => {
+                const query = guestSearch.trim().toLowerCase();
+                const filtered = residentsList.filter(r => {
+                  if (!query) return true;
+                  const nameMatch = r.full_name?.toLowerCase().includes(query);
+                  const nicheMatch = r.niche?.toLowerCase().includes(query);
+                  const usernameMatch = r.username?.toLowerCase().includes(query);
+                  return nameMatch || nicheMatch || usernameMatch;
+                });
+
+                if (filtered.length === 0) {
+                  return (
+                    <div className="py-10 text-center text-xs text-neutral-400">
+                      Участник не найден.
+                    </div>
+                  );
+                }
+
+                return filtered.map(r => (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedSecondGuest(r);
+                      setSecondGuestName(r.full_name);
+                      setShowGuestSelectorModal(false);
+                      setGuestSearch('');
+                    }}
+                    className="w-full p-2.5 rounded-xl bg-black/40 hover:bg-[#D4AF37]/15 border border-white/5 hover:border-[#D4AF37]/50 flex items-center gap-2.5 text-left transition-all cursor-pointer group"
+                  >
+                    {r.avatar_url && !r.avatar_url.includes('unsplash') ? (
+                      <img
+                        src={r.avatar_url}
+                        alt={r.full_name}
+                        className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
+                      />
+                    ) : (
+                      <div className="w-8 h-8 rounded-full bg-[#1A1D24] border border-[#D4AF37]/30 flex items-center justify-center font-bold text-xs text-[#F3E5AB] shrink-0 group-hover:border-[#D4AF37]">
+                        {r.full_name?.charAt(0)?.toUpperCase() || 'Р'}
+                      </div>
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-bold text-white group-hover:text-[#F3E5AB] truncate">
+                        {r.full_name}
+                      </div>
+                      <div className="text-[10px] text-neutral-400 truncate">
+                        {r.niche || `@${r.username || 'resident'}`}
+                      </div>
+                    </div>
+                    <span className="text-[10px] font-bold text-[#D4AF37] opacity-0 group-hover:opacity-100 transition-opacity">
+                      Выбрать →
+                    </span>
+                  </button>
+                ));
+              })()}
+            </div>
+
+            <div className="pt-2 border-t border-white/10 flex items-center justify-between text-xs">
+              <button
+                type="button"
+                onClick={() => {
+                  setShowGuestSelectorModal(false);
+                  setCustomGuestMode(true);
+                }}
+                className="text-[11px] text-neutral-400 hover:text-white cursor-pointer"
+              >
+                Указать имя вручную
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowGuestSelectorModal(false)}
+                className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white cursor-pointer"
+              >
+                Закрыть
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

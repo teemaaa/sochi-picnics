@@ -80,7 +80,18 @@ bookingsRouter.post('/create', async (req, res) => {
   }
 
   const ticketCount = Math.max(1, Number(req.body.ticketCount || 1));
-  const secondGuestName = (req.body.secondGuestName || '').trim() || null;
+  let secondGuestUserId = req.body.secondGuestUserId ? Number(req.body.secondGuestUserId) : null;
+  let secondGuestName = (req.body.secondGuestName || '').trim() || null;
+
+  if (secondGuestUserId) {
+    const guestUser = db.prepare('SELECT id, full_name, username FROM users WHERE id = ?').get(secondGuestUserId) as any;
+    if (guestUser) {
+      secondGuestName = guestUser.full_name || `@${guestUser.username || 'resident'}`;
+    } else {
+      secondGuestUserId = null;
+    }
+  }
+
   const amountRub = (Number(event.price_rub) || 990) * ticketCount;
 
   // Payment Option A: Pay with 1000 Bonuses
@@ -118,14 +129,14 @@ bookingsRouter.post('/create', async (req, res) => {
       db.prepare(`
         UPDATE bookings 
         SET payment_method = 'bonus_1000', status = 'confirmed', receipt_url = NULL, 
-            ticket_count = 1, amount_rub = 0, second_guest_name = NULL 
+            ticket_count = 1, amount_rub = 0, second_guest_name = NULL, second_guest_user_id = NULL 
         WHERE id = ?
       `).run(existing.id);
       bookingId = existing.id;
     } else {
       const ins = db.prepare(`
-        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status, ticket_count, amount_rub, second_guest_name)
-        VALUES (?, ?, 'bonus_1000', NULL, 'confirmed', 1, 0, NULL)
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status, ticket_count, amount_rub, second_guest_name, second_guest_user_id)
+        VALUES (?, ?, 'bonus_1000', NULL, 'confirmed', 1, 0, NULL, NULL)
       `).run(eventId, userId);
       bookingId = Number(ins.lastInsertRowid);
     }
@@ -149,15 +160,15 @@ bookingsRouter.post('/create', async (req, res) => {
       db.prepare(`
         UPDATE bookings 
         SET payment_method = 'sbp', receipt_url = ?, status = 'pending_verification',
-            ticket_count = ?, amount_rub = ?, second_guest_name = ?
+            ticket_count = ?, amount_rub = ?, second_guest_name = ?, second_guest_user_id = ?
         WHERE id = ?
-      `).run(receiptUrl, ticketCount, amountRub, secondGuestName, existing.id);
+      `).run(receiptUrl, ticketCount, amountRub, secondGuestName, secondGuestUserId, existing.id);
       bookingId = existing.id;
     } else {
       const ins = db.prepare(`
-        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status, ticket_count, amount_rub, second_guest_name)
-        VALUES (?, ?, 'sbp', ?, 'pending_verification', ?, ?, ?)
-      `).run(eventId, userId, receiptUrl, ticketCount, amountRub, secondGuestName);
+        INSERT INTO bookings (event_id, user_id, payment_method, receipt_url, status, ticket_count, amount_rub, second_guest_name, second_guest_user_id)
+        VALUES (?, ?, 'sbp', ?, 'pending_verification', ?, ?, ?, ?)
+      `).run(eventId, userId, receiptUrl, ticketCount, amountRub, secondGuestName, secondGuestUserId);
       bookingId = Number(ins.lastInsertRowid);
     }
 

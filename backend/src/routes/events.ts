@@ -19,7 +19,7 @@ eventsRouter.get('/upcoming', (req, res) => {
   const result = events.map(event => {
     // Confirmed bookings
     const confirmedBookings = db.prepare(`
-      SELECT b.id as booking_id, b.status, b.payment_method,
+      SELECT b.id as booking_id, b.status, b.payment_method, b.second_guest_user_id, b.second_guest_name,
              u.id as user_id, u.first_name, u.last_name, u.full_name,
              u.avatar_url, u.niche, u.status_1, u.status_2, u.status_3,
              u.username, u.contact, u.has_car, u.car_status, u.car_details, u.in_discipline_game, u.ready_for_podcast
@@ -29,7 +29,42 @@ eventsRouter.get('/upcoming', (req, res) => {
       ORDER BY b.created_at ASC
     `).all(event.id) as any[];
 
-    const confirmedCount = confirmedBookings.length;
+    const confirmedAttendees: any[] = [];
+    for (const b of confirmedBookings) {
+      confirmedAttendees.push({
+        ...b,
+        in_discipline_game: Boolean(b.in_discipline_game),
+        has_car: Boolean(b.has_car),
+        ready_for_podcast: Boolean(b.ready_for_podcast),
+        status_1: Boolean(b.status_1),
+        status_2: Boolean(b.status_2),
+        status_3: Boolean(b.status_3)
+      });
+      if (b.second_guest_user_id) {
+        const guestUser = db.prepare(`
+          SELECT id as user_id, first_name, last_name, full_name, avatar_url, niche,
+                 status_1, status_2, status_3, username, contact, has_car, car_status,
+                 car_details, in_discipline_game, ready_for_podcast
+          FROM users WHERE id = ?
+        `).get(b.second_guest_user_id) as any;
+        if (guestUser) {
+          confirmedAttendees.push({
+            booking_id: b.booking_id,
+            status: 'confirmed',
+            payment_method: b.payment_method,
+            ...guestUser,
+            in_discipline_game: Boolean(guestUser.in_discipline_game),
+            has_car: Boolean(guestUser.has_car),
+            ready_for_podcast: Boolean(guestUser.ready_for_podcast),
+            status_1: Boolean(guestUser.status_1),
+            status_2: Boolean(guestUser.status_2),
+            status_3: Boolean(guestUser.status_3)
+          });
+        }
+      }
+    }
+
+    const confirmedCount = confirmedAttendees.length;
     const capacity = event.capacity || 55;
     const seatsAvailable = Math.max(0, capacity - confirmedCount);
 
@@ -38,9 +73,9 @@ eventsRouter.get('/upcoming', (req, res) => {
     if (userId) {
       const userBooking = db.prepare(`
         SELECT status FROM bookings 
-        WHERE event_id = ? AND user_id = ? 
+        WHERE event_id = ? AND (user_id = ? OR second_guest_user_id = ?) 
         ORDER BY id DESC LIMIT 1
-      `).get(event.id, userId) as any;
+      `).get(event.id, userId, userId) as any;
       if (userBooking) {
         userBookingStatus = userBooking.status; // 'confirmed' | 'pending_verification' | 'rejected'
       }
@@ -79,15 +114,7 @@ eventsRouter.get('/upcoming', (req, res) => {
       seats_available: seatsAvailable,
       user_booking_status: userBookingStatus,
       is_user_booked: userBookingStatus === 'confirmed',
-      attendees: confirmedBookings.map(b => ({
-        ...b,
-        in_discipline_game: Boolean(b.in_discipline_game),
-        has_car: Boolean(b.has_car),
-        ready_for_podcast: Boolean(b.ready_for_podcast),
-        status_1: Boolean(b.status_1),
-        status_2: Boolean(b.status_2),
-        status_3: Boolean(b.status_3)
-      })),
+      attendees: confirmedAttendees,
       raffle_winner: raffleWinner
     };
   });

@@ -95,39 +95,6 @@ export async function initTelegramBot(): Promise<Bot | null> {
           if (referrerId && referrerId !== user.id && !user.referred_by_id) {
             // Link referrer
             db.prepare('UPDATE users SET referred_by_id = ? WHERE id = ?').run(referrerId, user.id);
-
-            // Award +100 bonuses to referrer
-            db.prepare(`
-              UPDATE users 
-              SET bonus_balance = bonus_balance + 100,
-                  pnc_balance = pnc_balance + 100
-              WHERE id = ?
-            `).run(referrerId);
-
-            // Check if referrer reached 1000 bonuses -> award STATUS-1
-            const referrer = db.prepare('SELECT * FROM users WHERE id = ?').get(referrerId) as any;
-            if (referrer && referrer.bonus_balance >= 1000 && !referrer.status_1) {
-              db.prepare('UPDATE users SET status_1 = 1 WHERE id = ?').run(referrerId);
-            }
-
-            db.prepare(`
-              INSERT INTO bonus_transactions (user_id, amount, reason, type)
-              VALUES (?, 100, 'Бонус за приглашение нового резидента', 'referral')
-            `).run(referrerId);
-
-            // Notify referrer in Telegram
-            if (referrer && referrer.telegram_id) {
-              try {
-                let text = `🎉 <b>По вашей ссылке зарегистрировался новый резидент:</b> ${fullName}!\n` +
-                           `💰 Вам начислено <b>+100 бонусов</b>. Текущий баланс: <b>${referrer.bonus_balance + 100} бонусов</b>.`;
-                if (referrer.bonus_balance + 100 >= 1000) {
-                  text += `\n\n🏅 <b>Поздравляем!</b> Вы набрали 1 000 бонусов и получили <b>СТАТУС-1</b>, а также <b>1 бесплатное посещение пикника</b>!`;
-                }
-                await bot.api.sendMessage(referrer.telegram_id, text, { parse_mode: 'HTML' });
-              } catch (err) {
-                console.warn('Could not send referral notification:', err);
-              }
-            }
           }
         }
 

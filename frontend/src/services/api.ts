@@ -115,6 +115,7 @@ export const api = {
     paymentMethod: 'sbp' | 'bonus_1000';
     receiptUrl?: string;
     ticketCount?: number;
+    secondGuestUserId?: number;
     secondGuestName?: string;
   }) {
     return request<{ success: boolean; message: string; booking: any }>('/bookings/create', {

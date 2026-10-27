@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
-import { Handshake, FileText, Download, ExternalLink, Send, Check, Copy, Sparkles, Building, Trophy, Users, Flame } from 'lucide-react';
+import {
+  Handshake, FileText, Download, ExternalLink, Send, Check, Copy,
+  Sparkles, Building, Trophy, Users, Flame, Play, Video
+} from 'lucide-react';
 
 interface PresentationItem {
   id: string;
@@ -9,6 +12,10 @@ interface PresentationItem {
   isMain?: boolean;
   size: string;
   fileUrl: string;
+  videoUrl?: string;
+  videoTitle: string;
+  ctaText: string;
+  ctaMessage: string;
   icon: any;
 }
 
@@ -24,6 +31,9 @@ export const PartnersView: React.FC = () => {
       isMain: true,
       size: '1.4 МБ',
       fileUrl: '/presentations/pikniki-rossii-presentation.pdf',
+      videoTitle: 'Презентационный ролик «Пикники России»',
+      ctaText: 'ВСТУПИТЬ В «ПИКНИКИ РОССИИ»',
+      ctaMessage: 'Здравствуйте! Хочу стать партнёром проекта «Пикники России» в своём городе / открыть филиал.',
       icon: Flame
     },
     {
@@ -33,6 +43,9 @@ export const PartnersView: React.FC = () => {
       badge: 'ПРЕДПРИНИМАТЕЛИ',
       size: '1.1 МБ',
       fileUrl: '/presentations/sodruzhestvo-ekspertov.pdf',
+      videoTitle: 'Видео «Содружество Экспертов и Предпринимателей»',
+      ctaText: 'ВСТУПИТЬ В СОДРУЖЕСТВО ЭКСПЕРТОВ',
+      ctaMessage: 'Здравствуйте! Хочу вступить в Содружество Экспертов и Предпринимателей России.',
       icon: Building
     },
     {
@@ -42,6 +55,9 @@ export const PartnersView: React.FC = () => {
       badge: 'ТОП 100',
       size: '1.0 МБ',
       fileUrl: '/presentations/top-100-liderov-distsipliny.pdf',
+      videoTitle: 'Видео о клубе «ТОП 100 Лидеров России по Дисциплине»',
+      ctaText: 'ВСТУПИТЬ В КЛУБ ЛИДЕРОВ',
+      ctaMessage: 'Здравствуйте! Хочу вступить в Клуб ТОП 100 Лидеров России по Дисциплине.',
       icon: Trophy
     },
     {
@@ -51,6 +67,9 @@ export const PartnersView: React.FC = () => {
       badge: 'СОЧИ МЕДИА',
       size: '1.2 МБ',
       fileUrl: '/presentations/klub-liderov-sochi.pdf',
+      videoTitle: 'Видео о Клубе лидеров мнений Сочи',
+      ctaText: 'ВСТУПИТЬ В КЛУБ ЛИДЕРОВ СОЧИ',
+      ctaMessage: 'Здравствуйте! Хочу вступить в Клуб лидеров общественного мнения Сочи.',
       icon: Users
     },
     {
@@ -60,6 +79,9 @@ export const PartnersView: React.FC = () => {
       badge: 'RPG ИГРА',
       size: '1.2 МБ',
       fileUrl: '/presentations/bog-distsipliny-game.pdf',
+      videoTitle: 'Геймплей и видео-презентация игры «Бог Дисциплины»',
+      ctaText: 'ПРИНЯТЬ УЧАСТИЕ В ИГРЕ',
+      ctaMessage: 'Здравствуйте! Хочу принять участие в игре «Бог Дисциплины».',
       icon: Sparkles
     }
   ];
@@ -72,6 +94,16 @@ export const PartnersView: React.FC = () => {
 
   const handleOpenTgPartner = () => {
     const text = encodeURIComponent('Здравствуйте! Интересует сотрудничество и партнерство в проекте «Пикники».');
+    const tgUrl = `https://t.me/Olegkabakov?text=${text}`;
+    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
+      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
+    } else {
+      window.open(tgUrl, '_blank');
+    }
+  };
+
+  const handleJoinProject = (item: PresentationItem) => {
+    const text = encodeURIComponent(item.ctaMessage);
     const tgUrl = `https://t.me/Olegkabakov?text=${text}`;
     if ((window as any).Telegram?.WebApp?.openTelegramLink) {
       (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
@@ -100,7 +132,7 @@ export const PartnersView: React.FC = () => {
           </div>
 
           <span className="px-2.5 py-1 rounded-full text-[10px] font-bold bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/30">
-            4 ПРОЕКТА
+            {presentations.length} ПРОЕКТОВ
           </span>
         </div>
 
@@ -136,28 +168,29 @@ export const PartnersView: React.FC = () => {
         </div>
       </div>
 
-      {/* Presentations Section */}
+      {/* Presentations & Videos Section */}
       <div className="space-y-3">
         <div className="flex items-center justify-between px-1">
           <h2 className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-1.5">
             <FileText className="w-4 h-4 text-[#D4AF37]" />
-            <span>Презентации проектов клуба</span>
+            <span>Презентации и проекты клуба</span>
           </h2>
-          <span className="text-[10px] text-neutral-500">PDF документы</span>
+          <span className="text-[10px] text-neutral-500">PDF + Видео</span>
         </div>
 
-        <div className="space-y-3">
+        <div className="space-y-4">
           {presentations.map((item, idx) => {
             const Icon = item.icon;
             return (
               <div
                 key={item.id}
-                className={`p-4 rounded-2xl border transition-all space-y-3 ${
+                className={`p-4 rounded-2xl border transition-all space-y-3.5 ${
                   item.isMain
                     ? 'bg-gradient-to-br from-[#1C1F26] to-[#14161A] border-[#D4AF37]/60 shadow-xl shadow-[#D4AF37]/10'
                     : 'bg-[#14161A] border-white/10 hover:border-white/20'
                 }`}
               >
+                {/* Header */}
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-start gap-3 min-w-0">
                     <div className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 shadow-md ${
@@ -190,6 +223,7 @@ export const PartnersView: React.FC = () => {
                   </span>
                 </div>
 
+                {/* PDF Files Controls */}
                 <div className="flex items-center justify-between pt-2 border-t border-white/5 gap-2">
                   <span className="text-[10px] text-neutral-500 font-mono">
                     PDF • {item.size}
@@ -203,7 +237,7 @@ export const PartnersView: React.FC = () => {
                       className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 text-xs font-bold text-white flex items-center gap-1 transition-all"
                     >
                       <ExternalLink className="w-3.5 h-3.5 text-sky-400" />
-                      <span>Открыть</span>
+                      <span>Открыть PDF</span>
                     </a>
 
                     <a
@@ -215,6 +249,50 @@ export const PartnersView: React.FC = () => {
                       <span>Скачать</span>
                     </a>
                   </div>
+                </div>
+
+                {/* Video Area (Task 133‼️) */}
+                <div className="space-y-2 pt-1">
+                  {item.videoUrl ? (
+                    <div className="rounded-xl overflow-hidden border border-[#D4AF37]/35 bg-black aspect-video relative shadow-inner">
+                      <video
+                        src={item.videoUrl}
+                        controls
+                        playsInline
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                  ) : (
+                    <div className="p-3 rounded-xl bg-black/60 border border-dashed border-[#D4AF37]/35 flex items-center justify-between gap-3 shadow-inner">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-lg bg-[#D4AF37]/20 border border-[#D4AF37]/40 flex items-center justify-center text-[#D4AF37] shrink-0">
+                          <Play className="w-4 h-4 fill-[#D4AF37]" />
+                        </div>
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-white truncate">
+                            {item.videoTitle}
+                          </div>
+                          <div className="text-[10px] text-neutral-400 flex items-center gap-1">
+                            <Video className="w-3 h-3 text-[#D4AF37]" />
+                            <span>Видео-презентация</span>
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-[10px] font-bold text-[#F3E5AB] bg-[#D4AF37]/15 px-2 py-0.5 rounded-lg border border-[#D4AF37]/25 shrink-0">
+                        Скоро
+                      </span>
+                    </div>
+                  )}
+
+                  {/* Distinct CTA Button Under Video (Task 133‼️) */}
+                  <button
+                    type="button"
+                    onClick={() => handleJoinProject(item)}
+                    className="w-full py-3 px-4 rounded-xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-[#D4AF37]/20 hover:brightness-110 active:scale-[0.99] transition-all cursor-pointer"
+                  >
+                    <Send className="w-3.5 h-3.5 fill-black" />
+                    <span>{item.ctaText}</span>
+                  </button>
                 </div>
               </div>
             );

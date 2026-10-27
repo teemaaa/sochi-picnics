@@ -232,5 +232,34 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
     }
   }
 
+  // 6. Process second guest if registered user
+  if (booking.second_guest_user_id) {
+    try {
+      db.prepare(`
+        UPDATE users 
+        SET total_attended_baths = total_attended_baths + 1,
+            attendance_streak = attendance_streak + 1,
+            has_paid_visit = 1
+        WHERE id = ?
+      `).run(booking.second_guest_user_id);
+      updateUserStatuses(booking.second_guest_user_id);
+
+      const guestUser = db.prepare('SELECT telegram_id, full_name FROM users WHERE id = ?').get(booking.second_guest_user_id) as any;
+      if (bot && guestUser?.telegram_id) {
+        await bot.api.sendMessage(
+          guestUser.telegram_id,
+          `🎉 <b>Вас записали на Банный Пикник!</b>\n\n` +
+          `Резидент <b>${booking.buyer_name}</b> оплатил участие и записал вас вторым участником:\n` +
+          `📅 <b>Дата:</b> ${booking.event_date}\n` +
+          `🔥 <b>Мероприятие:</b> ${booking.event_title}\n\n` +
+          `Вы в подтверждённом списке участников! До встречи!`,
+          { parse_mode: 'HTML' }
+        );
+      }
+    } catch (e) {
+      console.warn('Could not notify second guest:', e);
+    }
+  }
+
   return { success: true, bookingId };
 }
