@@ -38,9 +38,17 @@ export function updateUserStatuses(userId: number): UserPartnerStats {
     };
   }
 
-  // 1. Bath Attendance Streak / Count -> Status 1
-  const streak = user.attendance_streak || 0;
-  const totalAttended = user.total_attended_baths || 0;
+  // 1. Bath Attendance Count strictly from past confirmed events (date < today)
+  const attendedRow = db.prepare(`
+    SELECT count(DISTINCT b.event_id) as c
+    FROM bookings b
+    JOIN events e ON b.event_id = e.id
+    WHERE b.user_id = ? 
+      AND b.status = 'confirmed' 
+      AND date(e.date) < date('now', 'localtime')
+  `).get(userId) as any;
+  const totalAttended = attendedRow?.c || 0;
+  const streak = totalAttended; // Streak of past events
   const isStatus1 = streak >= 3 || totalAttended >= 3;
 
   // 2. Direct Referrals Count (Level 1) -> Status 2 (10+) & Status 3 (100+)
@@ -69,12 +77,14 @@ export function updateUserStatuses(userId: number): UserPartnerStats {
 
   db.prepare(`
     UPDATE users 
-    SET status_1 = ?,
+    SET total_attended_baths = ?,
+        attendance_streak = ?,
+        status_1 = ?,
         status_2 = ?,
         status_3 = ?,
         status_network_master = ?
     WHERE id = ?
-  `).run(isStatus1 ? 1 : 0, isStatus2 ? 1 : 0, isStatus3 ? 1 : 0, isNetworkMaster ? 1 : 0, userId);
+  `).run(totalAttended, streak, isStatus1 ? 1 : 0, isStatus2 ? 1 : 0, isStatus3 ? 1 : 0, isNetworkMaster ? 1 : 0, userId);
 
   return {
     status_1: isStatus1,
@@ -91,6 +101,154 @@ export function updateUserStatuses(userId: number): UserPartnerStats {
 /**
  * Approve booking payment and process multi-level partner bonuses (5% on 100+ ref and 2% on 1,000+ network)
  */
+/**
+ * Apply the second guest's visit: counters, partner statuses and the Telegram notice.
+ * Runs when the payment is confirmed — either at approval or when the guest is attached afterwards.
+ */
+async function applySecondGuestVisit(
+  booking: { user_id: number; event_title?: string; event_date?: string; buyer_name?: string },
+  guestUserId: number
+) {
+  db.prepare(`
+    UPDATE users 
+    SET total_attended_baths = total_attended_baths + 1,
+        attendance_streak = attendance_streak + 1,
+        has_paid_visit = 1
+    WHERE id = ?
+  `).run(guestUserId);
+  updateUserStatuses(guestUserId);
+
+  const bot = getBotInstance();
+  const guestUser = db.prepare('SELECT telegram_id, full_name FROM users WHERE id = ?').get(guestUserId) as any;
+  if (bot && guestUser?.telegram_id && !String(guestUser.telegram_id).startsWith('web_')) {
+    try {
+      await bot.api.sendMessage(
+        guestUser.telegram_id,
+        `🎉 <b>Вас записали на Банный Пикник!</b>\n\n` +
+        `Резидент <b>${booking.buyer_name || 'клуба'}</b> оплатил участие и записал вас вторым участником:\n` +
+        `📅 <b>Дата:</b> ${booking.event_date || ''}\n` +
+        `🔥 <b>Мероприятие:</b> ${booking.event_title || ''}\n\n` +
+        `Вы в подтверждённом списке участников! До встречи!`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (e) {
+      console.warn('Could not notify second guest:', e);
+    }
+  }
+}
+
+/**
+ * Attach the second ticket to a real club member — chosen by the buyer or by an admin while approving.
+ * Keeps the booking and the participants list in sync (a guest who is not a registered member
+ * has no user_id and therefore never shows up in the list of participants).
+ */
+export async function setSecondGuest(bookingId: number, guestUserId: number) {
+  const booking = db.prepare(`
+    SELECT b.*, u.full_name as buyer_name, e.title as event_title, e.date as event_date
+    FROM bookings b
+    JOIN users u ON u.id = b.user_id
+    JOIN events e ON e.id = b.event_id
+    WHERE b.id = ?
+  `).get(bookingId) as any;
+  if (!booking) return { error: 'Бронь не найдена' };
+
+  const guest = db.prepare('SELECT id, full_name, username FROM users WHERE id = ?').get(guestUserId) as any;
+  if (!guest) return { error: 'Участник не найден' };
+  if (guest.id === booking.user_id) return { error: 'Нельзя записать второго участника на себя' };
+
+  const guestName = guest.full_name || (guest.username ? `@${guest.username}` : 'Участник клуба');
+  db.prepare('UPDATE bookings SET second_guest_user_id = ?, second_guest_name = ? WHERE id = ?')
+    .run(guest.id, guestName, bookingId);
+
+  // If the payment is already confirmed, the second person must be counted right away
+  if (booking.status === 'confirmed') {
+    await applySecondGuestVisit(booking, guest.id);
+  }
+
+  return { guestId: guest.id, guestName };
+}
+
+/**
+ * Сколько человек уже привязано к броне как гости: таблица booking_guests +
+ * старая одиночная колонка second_guest_user_id (чтобы не считать одного дважды).
+ */
+export function countBookingGuests(bookingId: number): number {
+  const rows = db.prepare(`
+    SELECT user_id FROM booking_guests WHERE booking_id = ?
+    UNION
+    SELECT second_guest_user_id AS user_id FROM bookings WHERE id = ? AND second_guest_user_id IS NOT NULL
+  `).all(bookingId, bookingId) as any[];
+  return rows.length;
+}
+
+/**
+ * Привязать ещё одного гостя к броне — используется, когда человек оплачивает
+ * бонусами 2-3 места и указывает, кому именно.
+ */
+export async function addBookingGuest(bookingId: number, guestUserId: number) {
+  const booking = db.prepare(`
+    SELECT b.*, u.full_name as buyer_name, e.title as event_title, e.date as event_date
+    FROM bookings b
+    JOIN users u ON u.id = b.user_id
+    JOIN events e ON e.id = b.event_id
+    WHERE b.id = ?
+  `).get(bookingId) as any;
+  if (!booking) return { error: 'Бронь не найдена' };
+
+  const guest = db.prepare('SELECT id, full_name, username FROM users WHERE id = ?').get(guestUserId) as any;
+  if (!guest) return { error: 'Участник не найден' };
+  if (guest.id === booking.user_id) return { error: 'Нельзя записать гостя на самого себя' };
+
+  const already = db.prepare(`
+    SELECT 1 FROM booking_guests WHERE booking_id = ? AND user_id = ?
+    UNION
+    SELECT 1 FROM bookings WHERE id = ? AND second_guest_user_id = ?
+  `).get(bookingId, guest.id, bookingId, guest.id) as any;
+  if (already) return { error: 'Этот участник уже добавлен к броне' };
+
+  db.prepare('INSERT OR IGNORE INTO booking_guests (booking_id, user_id) VALUES (?, ?)').run(bookingId, guest.id);
+
+  const guestName = guest.full_name || (guest.username ? `@${guest.username}` : 'Участник клуба');
+  // держим старую колонку заполненной — на неё опираются админка и экран «укажите второго»
+  if (!booking.second_guest_user_id) {
+    db.prepare('UPDATE bookings SET second_guest_user_id = ?, second_guest_name = ? WHERE id = ?')
+      .run(guest.id, guestName, bookingId);
+  }
+
+  if (booking.status === 'confirmed') {
+    await applySecondGuestVisit(booking, guest.id);
+  }
+
+  return { guestId: guest.id, guestName };
+}
+
+/**
+ * Bookings where more than one ticket was paid for but not every extra person was chosen.
+ */
+export function getBookingsMissingSecondGuest(userId: number) {
+  return db.prepare(`
+    SELECT b.id as booking_id, b.ticket_count, b.status, b.created_at,
+           e.id as event_id, e.title as event_title, e.date as event_date
+    FROM bookings b
+    JOIN events e ON e.id = b.event_id
+    WHERE b.user_id = ?
+      AND COALESCE(b.ticket_count, 1) > 1
+      AND (COALESCE(b.ticket_count, 1) - 1) > (
+        SELECT COUNT(*) FROM (
+          SELECT user_id FROM booking_guests WHERE booking_id = b.id
+          UNION
+          SELECT second_guest_user_id FROM bookings bb
+          WHERE bb.id = b.id AND bb.second_guest_user_id IS NOT NULL
+        )
+      )
+      AND b.status IN ('pending_verification', 'confirmed')
+      AND e.is_archived = 0
+      AND date(e.date) >= date('now', 'localtime')
+    ORDER BY datetime(b.created_at) DESC
+    LIMIT 5
+  `).all(userId) as any[];
+}
+
 export async function approveBookingAndProcessBonuses(bookingId: number) {
   const booking = db.prepare(`
     SELECT b.*, u.id as buyer_id, u.telegram_id as buyer_tg_id, u.full_name as buyer_name, u.referred_by_id,
@@ -108,16 +266,14 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
   // 1. Mark booking confirmed
   db.prepare("UPDATE bookings SET status = 'confirmed' WHERE id = ?").run(bookingId);
 
-  // 2. Increment buyer stats
+  // 2. Mark buyer has paid visit
   db.prepare(`
     UPDATE users 
-    SET total_attended_baths = total_attended_baths + 1,
-        attendance_streak = attendance_streak + 1,
-        has_paid_visit = 1
+    SET has_paid_visit = 1
     WHERE id = ?
   `).run(booking.buyer_id);
 
-  // Recalculate buyer statuses (e.g. Status 1)
+  // Recalculate buyer statuses (e.g. Status 1) based on attended past events
   updateUserStatuses(booking.buyer_id);
 
   const ticketCount = Number(booking.ticket_count) || 1;
@@ -146,7 +302,7 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
         `).run(
           ref1.id,
           bonusAmount,
-          `5% бонус за покупку билета участником ${booking.buyer_name} (СТАТУС-3: 100+ приглашённых)`
+          `5% бонус за покупку билета участником ${booking.buyer_name} (Партнёр: 100+ приглашённых)`
         );
 
         if (bot && ref1.telegram_id) {
@@ -156,7 +312,7 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
               `👑 <b>Партнёрский бонус 5% начислен!</b>\n\n` +
               `Ваш приглашённый <b>${booking.buyer_name}</b> оплатил билет на пикник (${priceRub} ₽).\n` +
               `💰 Вам начислено: <b>+${bonusAmount} PNC</b>!\n` +
-              `⭐️ Ваш статус: <b>СТАТУС-3 • Партнёр Клуба</b>\n` +
+              `⭐️ Ваш статус: <b>Партнёр Клуба</b>\n` +
               `Текущий баланс: <b>${ref1.bonus_balance + bonusAmount} PNC</b>.`,
               { parse_mode: 'HTML' }
             );
@@ -235,29 +391,9 @@ export async function approveBookingAndProcessBonuses(bookingId: number) {
   // 6. Process second guest if registered user
   if (booking.second_guest_user_id) {
     try {
-      db.prepare(`
-        UPDATE users 
-        SET total_attended_baths = total_attended_baths + 1,
-            attendance_streak = attendance_streak + 1,
-            has_paid_visit = 1
-        WHERE id = ?
-      `).run(booking.second_guest_user_id);
-      updateUserStatuses(booking.second_guest_user_id);
-
-      const guestUser = db.prepare('SELECT telegram_id, full_name FROM users WHERE id = ?').get(booking.second_guest_user_id) as any;
-      if (bot && guestUser?.telegram_id) {
-        await bot.api.sendMessage(
-          guestUser.telegram_id,
-          `🎉 <b>Вас записали на Банный Пикник!</b>\n\n` +
-          `Резидент <b>${booking.buyer_name}</b> оплатил участие и записал вас вторым участником:\n` +
-          `📅 <b>Дата:</b> ${booking.event_date}\n` +
-          `🔥 <b>Мероприятие:</b> ${booking.event_title}\n\n` +
-          `Вы в подтверждённом списке участников! До встречи!`,
-          { parse_mode: 'HTML' }
-        );
-      }
+      await applySecondGuestVisit(booking, booking.second_guest_user_id);
     } catch (e) {
-      console.warn('Could not notify second guest:', e);
+      console.warn('Could not process second guest:', e);
     }
   }
 

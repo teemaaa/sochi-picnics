@@ -11,6 +11,7 @@ export interface User {
   offers: string | null;
   contact: string | null;
   bonus_balance: number;
+  pnc_balance?: number;
   status_1: number | boolean;
   status_2: number | boolean;
   status_3: number | boolean;
@@ -23,6 +24,13 @@ export interface User {
   car_details?: string | null;
   in_discipline_game?: number | boolean;
   ready_for_podcast?: number | boolean;
+  ready_to_grill?: number | boolean;
+  ready_to_host?: number | boolean;
+  can_organize?: number | boolean;
+  ready_to_ambassador?: number | boolean;
+  open_to_networking?: number | boolean;
+  is_blogger?: number | boolean;
+  blogger_bonus_awarded?: number | boolean;
   notifications_enabled?: number | boolean;
   onboarding_completed: number;
   role: 'user' | 'moderator' | 'admin';
@@ -49,6 +57,11 @@ export interface Attendee {
   car_details?: string | null;
   in_discipline_game?: number | boolean;
   ready_for_podcast?: number | boolean;
+  ready_to_grill?: number | boolean;
+  ready_to_host?: number | boolean;
+  can_organize?: number | boolean;
+  ready_to_ambassador?: number | boolean;
+  is_blogger?: number | boolean;
   payment_method?: string;
 }
 
@@ -56,12 +69,42 @@ export interface AnalyticsData {
   period: string;
   chartFormat: string;
   revenueRub: number;
+  autoRevenueRub?: number;
+  manualRevenueRub?: number;
+  manualTickets?: number;
   revenuePnc: number;
   totalBookings: number;
   totalVisits: number;
   uniqueVisitors: number;
   newUsers: number;
+  raffleTicketsToday?: number;
+  raffleTicketsWeek?: number;
+  raffleTicketsTotal?: number;
+  raffleTicketsPeriod?: number;
+  residentsPeriod?: number;
+  residentsToday?: number;
+  residentsWeek?: number;
+  residentsTotal?: number;
+  sharedUsersCount?: number;
+  blockedUsersCount?: number;
   conversionRate: number;
+  uniqueVisitRate?: number;
+  signupRate?: number;
+  avgCheckRub?: number;
+  bonusPaidBookings?: number;
+  bonusPaidTickets?: number;
+  bonusPncSpent?: number;
+  freePassBookings?: number;
+  bonusPaidList?: Array<{
+    id: number;
+    user_id: number;
+    full_name: string;
+    username: string | null;
+    payment_method: string;
+    ticket_count: number;
+    event_date: string | null;
+    created_at: string;
+  }>;
   chartData: Array<{ label: string; views: number; revenue: number }>;
 }
 
@@ -116,6 +159,7 @@ export interface BookingAdminItem {
   ticket_count?: number;
   amount_rub?: number;
   second_guest_name?: string | null;
+  second_guest_user_id?: number | null;
   rejection_reason?: string | null;
   created_at: string;
 }
@@ -191,6 +235,9 @@ export interface PhotoItem {
   photo_url: string;
   caption?: string | null;
   is_public: number | boolean;
+  media_type?: 'photo' | 'video';
+  poster_url?: string | null;
+  status?: 'ready' | 'processing' | string;
   created_at: string;
 }
 
@@ -220,4 +267,30 @@ export interface FolderMember {
   in_discipline_game: number | boolean;
   has_car: number | boolean;
   car_status: string | null;
+}
+
+export interface ChatMessage {
+  id: number;
+  sender_id: number;
+  receiver_id: number;
+  text: string;
+  is_read: number | boolean;
+  created_at: string;
+}
+
+export interface DialogItem {
+  partner: User;
+  matchId: number | null;
+  matchStatus: 'none' | 'pending_sent' | 'pending_received' | 'accepted' | 'declined';
+  lastMessage: ChatMessage | null;
+  unreadCount: number;
+  timestamp: string;
+}
+
+export interface NetworkingStatusResponse {
+  status: 'none' | 'pending_sent' | 'pending_received' | 'accepted' | 'declined';
+  matchId: number | null;
+  isMutual: boolean;
+  targetOpenToNetworking: boolean;
+  unreadCount: number;
 }

@@ -4,6 +4,29 @@ import { db } from '../db/database.js';
 export const eventsRouter = Router();
 
 /**
+ * Get live Afisha posts synchronized from Telegram channel/forum
+ */
+eventsRouter.get('/afisha', (req, res) => {
+  try {
+    const kind = req.query.kind ? String(req.query.kind) : null;
+    const posts = kind
+      ? db.prepare(`
+          SELECT * FROM afisha_posts
+          WHERE COALESCE(kind, 'event') = ?
+          ORDER BY datetime(created_at) DESC LIMIT 50
+        `).all(kind)
+      : db.prepare(`
+          SELECT * FROM afisha_posts
+          WHERE COALESCE(kind, 'event') <> 'news'
+          ORDER BY datetime(created_at) DESC LIMIT 50
+        `).all();
+    return res.json({ posts });
+  } catch (err: any) {
+    return res.status(500).json({ error: 'Failed to fetch afisha posts', posts: [] });
+  }
+});
+
+/**
  * Get 4 nearest active picnic dates with attendee lists and booking states
  */
 eventsRouter.get('/upcoming', (req, res) => {
@@ -13,16 +36,18 @@ eventsRouter.get('/upcoming', (req, res) => {
     SELECT * FROM events 
     WHERE is_archived = 0 
     ORDER BY date ASC 
-    LIMIT 4
+    LIMIT 20
   `).all() as any[];
 
   const result = events.map(event => {
     // Confirmed bookings
     const confirmedBookings = db.prepare(`
       SELECT b.id as booking_id, b.status, b.payment_method, b.second_guest_user_id, b.second_guest_name,
-             u.id as user_id, u.first_name, u.last_name, u.full_name,
-             u.avatar_url, u.niche, u.status_1, u.status_2, u.status_3,
-             u.username, u.contact, u.has_car, u.car_status, u.car_details, u.in_discipline_game, u.ready_for_podcast
+             u.id as user_id, u.id, u.first_name, u.last_name, u.full_name,
+             u.avatar_url, u.niche, u.requests, u.offers, u.onboarding_completed, u.bonus_balance,
+             u.status_1, u.status_2, u.status_3, u.is_blogger,
+             u.username, u.contact, u.has_car, u.car_status, u.car_details, u.in_discipline_game, u.ready_for_podcast,
+             u.ready_to_grill, u.ready_to_host, u.can_organize, u.ready_to_ambassador
       FROM bookings b
       JOIN users u ON b.user_id = u.id
       WHERE b.event_id = ? AND b.status = 'confirmed'
@@ -33,34 +58,54 @@ eventsRouter.get('/upcoming', (req, res) => {
     for (const b of confirmedBookings) {
       confirmedAttendees.push({
         ...b,
+        id: b.id || b.user_id,
+        is_blogger: Boolean(b.is_blogger),
         in_discipline_game: Boolean(b.in_discipline_game),
         has_car: Boolean(b.has_car),
         ready_for_podcast: Boolean(b.ready_for_podcast),
+        ready_to_grill: Boolean(b.ready_to_grill),
+        ready_to_host: Boolean(b.ready_to_host),
+        can_organize: Boolean(b.can_organize),
+        ready_to_ambassador: Boolean(b.ready_to_ambassador),
         status_1: Boolean(b.status_1),
         status_2: Boolean(b.status_2),
         status_3: Boolean(b.status_3)
       });
-      if (b.second_guest_user_id) {
+      // все, кого записали по этой броне (старая одиночная колонка + таблица гостей)
+      const pushGuestById = (guestUserId: number | null) => {
+        if (!guestUserId) return;
+        if (confirmedAttendees.some(a => a.id === guestUserId)) return;
         const guestUser = db.prepare(`
-          SELECT id as user_id, first_name, last_name, full_name, avatar_url, niche,
-                 status_1, status_2, status_3, username, contact, has_car, car_status,
-                 car_details, in_discipline_game, ready_for_podcast
+          SELECT id as user_id, id, first_name, last_name, full_name, avatar_url, niche,
+                 requests, offers, onboarding_completed, bonus_balance,
+                 status_1, status_2, status_3, is_blogger, username, contact, has_car, car_status,
+                 car_details, in_discipline_game, ready_for_podcast, ready_to_grill, ready_to_host, can_organize, ready_to_ambassador
           FROM users WHERE id = ?
-        `).get(b.second_guest_user_id) as any;
-        if (guestUser) {
-          confirmedAttendees.push({
-            booking_id: b.booking_id,
-            status: 'confirmed',
-            payment_method: b.payment_method,
-            ...guestUser,
-            in_discipline_game: Boolean(guestUser.in_discipline_game),
-            has_car: Boolean(guestUser.has_car),
-            ready_for_podcast: Boolean(guestUser.ready_for_podcast),
-            status_1: Boolean(guestUser.status_1),
-            status_2: Boolean(guestUser.status_2),
-            status_3: Boolean(guestUser.status_3)
-          });
-        }
+        `).get(guestUserId) as any;
+        if (!guestUser) return;
+        confirmedAttendees.push({
+          booking_id: b.booking_id,
+          status: 'confirmed',
+          payment_method: b.payment_method,
+          ...guestUser,
+          id: guestUser.id || guestUser.user_id,
+          is_blogger: Boolean(guestUser.is_blogger),
+          in_discipline_game: Boolean(guestUser.in_discipline_game),
+          has_car: Boolean(guestUser.has_car),
+          ready_for_podcast: Boolean(guestUser.ready_for_podcast),
+          ready_to_grill: Boolean(guestUser.ready_to_grill),
+          ready_to_host: Boolean(guestUser.ready_to_host),
+          can_organize: Boolean(guestUser.can_organize),
+          ready_to_ambassador: Boolean(guestUser.ready_to_ambassador),
+          status_1: Boolean(guestUser.status_1),
+          status_2: Boolean(guestUser.status_2),
+          status_3: Boolean(guestUser.status_3)
+        });
+      };
+
+      pushGuestById(b.second_guest_user_id);
+      for (const row of db.prepare('SELECT user_id FROM booking_guests WHERE booking_id = ?').all(b.booking_id) as any[]) {
+        pushGuestById(row.user_id);
       }
     }
 
@@ -72,10 +117,12 @@ eventsRouter.get('/upcoming', (req, res) => {
     let userBookingStatus: string | null = null;
     if (userId) {
       const userBooking = db.prepare(`
-        SELECT status FROM bookings 
-        WHERE event_id = ? AND (user_id = ? OR second_guest_user_id = ?) 
-        ORDER BY id DESC LIMIT 1
-      `).get(event.id, userId, userId) as any;
+        SELECT b.status FROM bookings b
+        WHERE b.event_id = ?
+          AND (b.user_id = ? OR b.second_guest_user_id = ?
+               OR EXISTS (SELECT 1 FROM booking_guests bg WHERE bg.booking_id = b.id AND bg.user_id = ?))
+        ORDER BY b.id DESC LIMIT 1
+      `).get(event.id, userId, userId, userId) as any;
       if (userBooking) {
         userBookingStatus = userBooking.status; // 'confirmed' | 'pending_verification' | 'rejected'
       }
@@ -107,7 +154,7 @@ eventsRouter.get('/upcoming', (req, res) => {
 
     return {
       ...event,
-      location: event.location || 'Хоста, СНТ Рассвет, ул.Центральная, д.8А',
+      location: event.location || 'Хоста, СНТ Рассвет, д. 8А',
       capacity,
       display_capacity: 40,
       confirmed_count: confirmedCount,

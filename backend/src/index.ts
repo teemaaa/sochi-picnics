@@ -14,7 +14,10 @@ import { profileRouter } from './routes/profile.js';
 import { adminRouter } from './routes/admin.js';
 import { reviewsPhotosRouter } from './routes/reviewsPhotos.js';
 import { foldersRouter } from './routes/folders.js';
+import { raffleRouter } from './routes/raffle.js';
+import { partnersRouter, partnersAdminRouter } from './routes/partners.js';
 import { initTelegramBot } from './services/botService.js';
+import { startBroadcastScheduler } from './services/broadcastScheduler.js';
 import { syncAllResidentsDisciplineGameStatus } from './services/disciplineGameService.js';
 
 dotenv.config();
@@ -68,6 +71,9 @@ app.use('/api/profile', profileRouter);
 app.use('/api/admin', adminRouter);
 app.use('/api', reviewsPhotosRouter);
 app.use('/api/folders', foldersRouter);
+app.use('/api/raffle', raffleRouter);
+app.use('/api/partners', partnersRouter);
+app.use('/api/admin/partners', partnersAdminRouter);
 
 // Serve Frontend dist if built
 const frontendDist = path.resolve(process.cwd(), '../frontend/dist');
@@ -78,6 +84,7 @@ if (distPath) {
   console.log(`Serving static frontend build from: ${distPath}`);
   app.use(express.static(distPath));
   app.get('*', (_req, res) => {
+    res.setHeader('Content-Type', 'text/html; charset=utf-8');
     res.sendFile(path.join(distPath, 'index.html'));
   });
 }
@@ -93,6 +100,9 @@ app.listen(PORT, async () => {
   initTelegramBot().catch(err => {
     console.error('Bot startup error:', err);
   });
+
+  // Автопостинг рассылок (проверка заданий каждые 60 секунд)
+  startBroadcastScheduler();
 
   // Sync game status for all residents
   syncAllResidentsDisciplineGameStatus().catch(err => {

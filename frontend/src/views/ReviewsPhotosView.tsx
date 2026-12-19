@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { User, Review, PhotoItem } from '../types';
 import { api } from '../services/api';
+import ShareSheetModal from '../components/ShareSheetModal';
 import {
   MessageSquare, Image as ImageIcon, Plus, Trash2,
-  X, Check, Share2, Upload, Sparkles, AlertCircle
+  X, Check, Share2, Upload, Sparkles, AlertCircle, Play, Video as VideoIcon
 } from 'lucide-react';
 
 interface Props {
@@ -11,7 +12,8 @@ interface Props {
 }
 
 export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
-  const [activeSubTab, setActiveSubTab] = useState<'reviews' | 'photos'>('reviews');
+  const [activeSubTab, setActiveSubTab] = useState<'reviews' | 'photos'>('photos');
+  const [shareData, setShareData] = useState<{ title: string; text: string; url: string } | null>(null);
   const [reviews, setReviews] = useState<Review[]>([]);
   const [photos, setPhotos] = useState<PhotoItem[]>([]);
   const [loading, setLoading] = useState(false);
@@ -25,15 +27,23 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
 
   // Photo Upload Modal State
   const [showPhotoModal, setShowPhotoModal] = useState(false);
-  const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoItems, setPhotoItems] = useState<Array<{ src: string; kind: 'photo' | 'video' }>>([]);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoIsPublic, setPhotoIsPublic] = useState(true);
   const [photoSubmitting, setPhotoSubmitting] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!photoNotice) return;
+    const t = setTimeout(() => setPhotoNotice(null), 14000);
+    return () => clearTimeout(t);
+  }, [photoNotice]);
 
   // Fullscreen Viewer
   const [fullscreenPhoto, setFullscreenPhoto] = useState<string | null>(null);
   const [fullscreenCaption, setFullscreenCaption] = useState<string | null>(null);
+  const [fullscreenIsVideo, setFullscreenIsVideo] = useState(false);
 
   const isAdmin = user.role === 'admin';
 
@@ -145,42 +155,96 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
     }
   };
 
-  // Handle Album Photo Select
+  // Handle Album Upload Select (фото + видео)
+  const MAX_VIDEO_MB = 30;
+
+  const readFileAsDataUrl = (file: File): Promise<string> =>
+    new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onerror = () => reject(new Error('Не удалось прочитать файл'));
+      reader.onload = () => resolve(reader.result as string);
+      reader.readAsDataURL(file);
+    });
+
   const handlePhotoSelect = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
     try {
       setPhotoError(null);
-      const compressed = await compressImageFile(file);
-      setPhotoBase64(compressed);
+      const list: Array<{ src: string; kind: 'photo' | 'video' }> = [];
+      const skipped: string[] = [];
+      for (const file of files) {
+        const isVideo = file.type.startsWith('video/');
+        try {
+          if (isVideo) {
+            if (file.size > MAX_VIDEO_MB * 1024 * 1024) {
+              skipped.push(`${file.name} — больше ${MAX_VIDEO_MB} МБ`);
+              continue;
+            }
+            list.push({ src: await readFileAsDataUrl(file), kind: 'video' });
+          } else {
+            list.push({ src: await compressImageFile(file), kind: 'photo' });
+          }
+        } catch {
+          skipped.push(file.name);
+        }
+      }
+      if (list.length === 0) {
+        setPhotoError(skipped.length ? `Не подошло: ${skipped.join(', ')}` : 'Не удалось обработать файлы');
+        return;
+      }
+      setPhotoItems(list);
+      if (skipped.length > 0) {
+        setPhotoError(`Пропущено: ${skipped.join(', ')}`);
+      }
     } catch (err) {
       console.error(err);
-      setPhotoError('Не удалось обработать фото');
+      setPhotoError('Не удалось обработать файлы');
     }
   };
 
-  // Upload Photo to Album
+  // Upload to Album (можно сразу несколько фото и видео)
   const handleUploadPhoto = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!photoBase64) {
-      setPhotoError('Выберите фотографию для загрузки');
+    if (photoItems.length === 0) {
+      setPhotoError('Выберите хотя бы одно фото или видео');
       return;
     }
     try {
       setPhotoSubmitting(true);
       setPhotoError(null);
-      await api.uploadPhoto({
-        userId: user.id,
-        imageBase64: photoBase64,
-        caption: photoCaption.trim() || undefined,
-        is_public: photoIsPublic
-      });
-      setPhotoBase64(null);
+      let uploaded = 0;
+      let videos = 0;
+      const errors: string[] = [];
+      for (const item of photoItems) {
+        try {
+          await api.uploadPhoto({
+            userId: user.id,
+            imageBase64: item.src,
+            caption: photoCaption.trim() || undefined,
+            is_public: photoIsPublic
+          });
+          uploaded += 1;
+          if (item.kind === 'video') videos += 1;
+        } catch (err: any) {
+          errors.push(err?.response?.data?.error || 'ошибка');
+        }
+      }
+      setPhotoItems([]);
       setPhotoCaption('');
       setShowPhotoModal(false);
       loadData();
+      if (errors.length > 0) {
+        setPhotoError(`Загружено ${uploaded}, с ошибкой ${errors.length}: ${errors[0]}`);
+      }
+      if (videos > 0) {
+        setPhotoNotice('Видео загружено и обрабатывается — через несколько секунд появится с превью');
+        // clip conversion runs on the server in the background
+        setTimeout(() => loadData(), 8000);
+        setTimeout(() => loadData(), 20000);
+      }
     } catch (err: any) {
-      setPhotoError(err?.response?.data?.error || 'Ошибка загрузки фото');
+      setPhotoError(err?.response?.data?.error || 'Ошибка загрузки');
     } finally {
       setPhotoSubmitting(false);
     }
@@ -200,22 +264,17 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
 
   // Share Photo with Referral Text
   const handleSharePhoto = (photo: PhotoItem) => {
-    const botName = user.botUsername || 'Pikniki_Sochi_bot';
-    const refLink = `https://t.me/${botName}?start=ref_${user.id}`;
-    const webLink = `https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`;
+    const webLink = `https://pikniki-sochi.ru/?ref=${user.id}`;
     const text =
-      `📸 Фото с Банного Пикника в Сочи!\n\n` +
+      `${photo.media_type === 'video' ? '🎬 Видео' : '📸 Фото'} с Банного Пикника в Сочи!\n\n` +
       (photo.caption ? `«${photo.caption}»\n\n` : '') +
-      `🌲 Присоединяйтесь к сообществу предпринимателей Сочи каждую субботу:\n` +
-      `📲 В Telegram: ${refLink}\n` +
-      `🌐 В браузере: ${webLink}`;
+      `🌲 Присоединяйтесь к сообществу предпринимателей Сочи каждую субботу!`;
 
-    const tgUrl = `https://t.me/share/url?text=${encodeURIComponent(text)}`;
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
-    } else {
-      window.open(tgUrl, '_blank');
-    }
+    setShareData({
+      title: 'Поделиться моментом с пикника',
+      text,
+      url: webLink
+    });
   };
 
   return (
@@ -224,10 +283,10 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
       <div className="flex items-center justify-between px-1">
         <div>
           <h1 className="text-xl font-extrabold text-white tracking-wide flex items-center gap-2">
-            <span>📸 Отзывы и Фото</span>
+            <span>📸 Фото и Отзывы</span>
           </h1>
           <p className="text-xs text-neutral-400 mt-0.5">
-            Атмосфера, впечатления и живые моменты с банных пикников
+            Атмосфера, впечатления и живые моменты с банных пикников. Хочешь — оставь свой отзыв и прикрепи фото!
           </p>
         </div>
 
@@ -344,6 +403,7 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
                         alt="Фото к отзыву"
                         onClick={() => {
                           setFullscreenPhoto(rev.photo_url);
+                          setFullscreenIsVideo(false);
                           setFullscreenCaption(rev.text);
                         }}
                         className="w-full max-h-56 object-cover rounded-xl border border-white/10 cursor-pointer hover:opacity-95 transition-opacity"
@@ -374,6 +434,12 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
       {/* TAB 2: PHOTOS */}
       {activeSubTab === 'photos' && (
         <div className="space-y-3">
+          {photoNotice && (
+            <div className="p-2.5 rounded-xl bg-sky-950/60 border border-sky-500/40 text-sky-200 text-xs flex items-start gap-2">
+              <VideoIcon className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>{photoNotice}</span>
+            </div>
+          )}
           {loading ? (
             <div className="flex items-center justify-center py-12">
               <div className="w-7 h-7 border-2 border-[#D4AF37] border-t-transparent rounded-full animate-spin" />
@@ -382,26 +448,61 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
             <div className="grid grid-cols-2 gap-3">
               {photos.map(photo => {
                 const canDelete = isAdmin || photo.user_id === user.id;
+                const isVideo = photo.media_type === 'video';
+                const processing = isVideo && photo.status === 'processing';
                 return (
                   <div
                     key={photo.id}
                     className="relative rounded-2xl overflow-hidden bg-[#181B20] border border-white/10 group shadow-lg flex flex-col justify-between"
                   >
                     <div
-                      className="relative aspect-square cursor-pointer overflow-hidden"
+                      className="relative aspect-square cursor-pointer overflow-hidden bg-black"
                       onClick={() => {
+                        if (processing) {
+                          setPhotoNotice('Это видео ещё обрабатывается на сервере — попробуйте через несколько секунд');
+                          return;
+                        }
                         setFullscreenPhoto(photo.photo_url);
                         setFullscreenCaption(photo.caption || null);
+                        setFullscreenIsVideo(isVideo);
                       }}
                     >
-                      <img
-                        src={photo.photo_url}
-                        alt={photo.caption || 'Фото пикника'}
-                        className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
-                      />
-                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2">
+                      {isVideo ? (
+                        processing ? (
+                          <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#181B20] px-3 text-center">
+                            <div className="w-6 h-6 border-2 border-[#D4AF37] border-t-transparent rounded-full animate-spin" />
+                            <span className="text-[10px] text-neutral-400 leading-tight">Обрабатываем видео…</span>
+                          </div>
+                        ) : (
+                          <>
+                            <video
+                              src={photo.photo_url}
+                              poster={photo.poster_url || undefined}
+                              preload="metadata"
+                              playsInline
+                              muted
+                              className="w-full h-full object-cover"
+                            />
+                            <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                              <div className="w-11 h-11 rounded-full bg-black/60 border border-[#D4AF37]/60 flex items-center justify-center">
+                                <Play className="w-5 h-5 text-[#F3E5AB] fill-[#F3E5AB] translate-x-[1px]" />
+                              </div>
+                            </div>
+                            <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-black/70 text-[#F3E5AB] border border-[#D4AF37]/40">
+                              🎬 Видео
+                            </span>
+                          </>
+                        )
+                      ) : (
+                        <img
+                          src={photo.photo_url}
+                          alt={photo.caption || 'Фото пикника'}
+                          className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                        />
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent opacity-0 group-hover:opacity-100 transition-opacity flex items-end p-2 pointer-events-none">
                         <span className="text-[10px] text-white font-semibold truncate">
-                          {photo.caption || 'Нажмите для просмотра'}
+                          {photo.caption || (isVideo ? 'Нажмите, чтобы смотреть' : 'Нажмите для просмотра')}
                         </span>
                       </div>
                     </div>
@@ -451,7 +552,7 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
               <ImageIcon className="w-8 h-8 text-[#D4AF37] mx-auto opacity-70" />
               <div className="text-xs font-bold text-white">Фотоальбом пуст</div>
               <p className="text-[11px] text-neutral-400">
-                Загрузите фотографии с бани, шашлыков и общения в общий клубный альбом!
+                Загрузите фото и видео с бани, шашлыков и общения в общий клубный альбом!
               </p>
               <button
                 onClick={() => setShowPhotoModal(true)}
@@ -552,7 +653,7 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
             <div className="flex items-center justify-between">
               <h3 className="text-sm font-bold text-white flex items-center gap-2">
                 <Upload className="w-4 h-4 text-[#D4AF37]" />
-                Добавить фото в альбом
+                Добавить в альбом
               </h3>
               <button onClick={() => setShowPhotoModal(false)} className="text-neutral-400 hover:text-white">
                 <X className="w-4 h-4" />
@@ -569,25 +670,57 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
             <form onSubmit={handleUploadPhoto} className="space-y-3">
               <div>
                 <label className="block text-[11px] text-neutral-300 font-semibold mb-1">
-                  Выберите файл:
+                  Фото и видео (можно несколько):
                 </label>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/*,video/*"
+                  multiple
                   onChange={handlePhotoSelect}
                   className="w-full text-xs text-neutral-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#D4AF37]/20 file:text-[#F3E5AB] hover:file:bg-[#D4AF37]/30"
                   required
                 />
-                {photoBase64 && (
+                {photoItems.length > 0 && (
                   <div className="mt-2">
-                    <img src={photoBase64} alt="Preview" className="h-36 rounded-xl object-cover border border-white/10 mx-auto" />
+                    <div className="text-[10px] text-neutral-400 mb-1.5">
+                      Выбрано: <b className="text-[#F3E5AB]">{photoItems.filter(i => i.kind === 'photo').length}</b> фото ·{' '}
+                      <b className="text-[#F3E5AB]">{photoItems.filter(i => i.kind === 'video').length}</b> видео
+                    </div>
+                    <div className="grid grid-cols-3 gap-1.5">
+                      {photoItems.map((item, i) => (
+                        <div key={i} className="relative">
+                          {item.kind === 'video' ? (
+                            <>
+                              <video src={item.src} playsInline muted preload="metadata" className="h-24 w-full rounded-lg object-cover border border-[#D4AF37]/40 bg-black" />
+                              <span className="absolute bottom-1 left-1 px-1 py-0.5 rounded text-[8px] font-bold bg-black/75 text-[#F3E5AB] border border-[#D4AF37]/40">
+                                🎬 видео
+                              </span>
+                            </>
+                          ) : (
+                            <img src={item.src} alt={`превью ${i + 1}`} className="h-24 w-full rounded-lg object-cover border border-white/10" />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                    {photoItems.some(i => i.kind === 'video') && (
+                      <div className="mt-1.5 text-[10px] text-neutral-500 leading-snug">
+                        Видео до {MAX_VIDEO_MB} МБ. Сервер сам сожмёт его и сделает превью — ролик должен быть короче ~2 минут.
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setPhotoItems([])}
+                      className="mt-2 text-[10px] text-neutral-400 hover:text-white underline cursor-pointer"
+                    >
+                      Очистить выбор
+                    </button>
                   </div>
                 )}
               </div>
 
               <div>
                 <label className="block text-[11px] text-neutral-300 font-semibold mb-1">
-                  Подпись / Комментарий к фото:
+                  Подпись / Комментарий:
                 </label>
                 <input
                   type="text"
@@ -646,11 +779,21 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
             <X className="w-6 h-6" />
           </button>
           <div className="max-w-full max-h-full flex flex-col items-center" onClick={e => e.stopPropagation()}>
-            <img
-              src={fullscreenPhoto}
-              alt="Fullscreen"
-              className="max-h-[85vh] max-w-[95vw] object-contain rounded-xl shadow-2xl"
-            />
+            {fullscreenIsVideo ? (
+              <video
+                src={fullscreenPhoto}
+                controls
+                autoPlay
+                playsInline
+                className="max-h-[85vh] max-w-[95vw] rounded-xl shadow-2xl bg-black"
+              />
+            ) : (
+              <img
+                src={fullscreenPhoto}
+                alt="Fullscreen"
+                className="max-h-[85vh] max-w-[95vw] object-contain rounded-xl shadow-2xl"
+              />
+            )}
             {fullscreenCaption && (
               <div className="mt-3 text-center text-xs text-neutral-300 max-w-md px-4">
                 {fullscreenCaption}
@@ -658,6 +801,15 @@ export const ReviewsPhotosView: React.FC<Props> = ({ user }) => {
             )}
           </div>
         </div>
+      )}
+
+      {shareData && (
+        <ShareSheetModal
+          title={shareData.title}
+          text={shareData.text}
+          url={shareData.url}
+          onClose={() => setShareData(null)}
+        />
       )}
     </div>
   );

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserFolder } from '../types';
 import { api } from '../services/api';
+import { openTelegramUrl } from '../utils/telegramLinks';
 import { Search, Send, Flame, Sparkles, Trophy, Award, X, Mic, Folder, ChevronDown, ShieldCheck } from 'lucide-react';
 import { ResidentCardModal } from '../components/ResidentCardModal';
 
@@ -14,11 +15,19 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
   const [search, setSearch] = useState('');
   const [carOnly, setCarOnly] = useState(false);
   const [podcastOnly, setPodcastOnly] = useState(false);
+  const [inGameOnly, setInGameOnly] = useState(false);
+  const [ambassadorOnly, setAmbassadorOnly] = useState(false);
+  const [grillOnly, setGrillOnly] = useState(false);
+  const [hostOnly, setHostOnly] = useState(false);
+  const [organizerOnly, setOrganizerOnly] = useState(false);
   const [selectedFolderId, setSelectedFolderId] = useState<number | undefined>(undefined);
   const [folders, setFolders] = useState<UserFolder[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedResident, setSelectedResident] = useState<User | null>(null);
   const [expandedProfileIds, setExpandedProfileIds] = useState<Set<number>>(new Set());
+  const [visibleCount, setVisibleCount] = useState<number>(10);
+
+  const isAdminOrMod = currentUser && (currentUser.role === 'admin' || currentUser.role === 'moderator');
 
   const toggleExpand = (id: number) => {
     setExpandedProfileIds(prev => {
@@ -32,14 +41,14 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
     });
   };
 
-  // Load user folders for CRM filtering
+  // Load user folders for CRM filtering (Admin/Moderator only)
   useEffect(() => {
-    if (currentUser) {
+    if (currentUser && isAdminOrMod) {
       api.getFolders(currentUser.id)
         .then(res => setFolders(res.folders || []))
         .catch(err => console.error('Failed to load folders:', err));
     }
-  }, [currentUser]);
+  }, [currentUser, isAdminOrMod]);
 
   // Initial load of all verified residents
   const loadAll = async () => {
@@ -71,9 +80,21 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
       api.getResidents(search, carOnly, podcastOnly, selectedFolderId)
         .then(res => {
           if (res.residents) {
-            setResidents(
-              res.residents.filter((r: User) => Boolean(r.requests?.trim() && r.offers?.trim() && r.full_name !== 'Администратор'))
+            let list = res.residents.filter(
+              (r: User) => Boolean(r.requests?.trim() && r.offers?.trim() && r.full_name !== 'Администратор')
             );
+            // Фильтры чипов обязаны работать и внутри папки (сервер про "в игре" не знает)
+            if (inGameOnly) {
+              list = list.filter(r => Boolean(r.in_discipline_game));
+            }
+            if (ambassadorOnly) {
+              list = list.filter(r => Boolean(r.ready_to_ambassador));
+            }
+            if (grillOnly) { list = list.filter(r => Boolean(r.ready_to_grill)); }
+            if (hostOnly) { list = list.filter(r => Boolean(r.ready_to_host)); }
+            if (organizerOnly) { list = list.filter(r => Boolean(r.can_organize)); }
+            setResidents(list);
+            setVisibleCount(10);
           }
         })
         .catch(err => console.error(err))
@@ -88,6 +109,15 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
     if (podcastOnly) {
       list = list.filter(r => r.ready_for_podcast);
     }
+    if (inGameOnly) {
+      list = list.filter(r => Boolean(r.in_discipline_game));
+    }
+    if (ambassadorOnly) {
+      list = list.filter(r => Boolean(r.ready_to_ambassador));
+    }
+    if (grillOnly) { list = list.filter(r => Boolean(r.ready_to_grill)); }
+    if (hostOnly) { list = list.filter(r => Boolean(r.ready_to_host)); }
+    if (organizerOnly) { list = list.filter(r => Boolean(r.can_organize)); }
     if (search.trim()) {
       const q = search.toLowerCase().trim();
       list = list.filter(r =>
@@ -101,20 +131,22 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
       );
     }
     setResidents(list);
-  }, [search, carOnly, podcastOnly, selectedFolderId, allResidents]);
+    setVisibleCount(10);
+  }, [search, carOnly, podcastOnly, inGameOnly, ambassadorOnly, grillOnly, hostOnly, organizerOnly, selectedFolderId, allResidents]);
 
   const handleOpenGame = () => {
-    const tgBotLink = 'https://t.me/bogdistsipliny_bot';
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgBotLink);
-    } else {
-      window.location.href = tgBotLink;
-    }
+    const gameUrl = 'https://t.me/marafon_bogdiscipliny';
+    openTelegramUrl(gameUrl);
   };
 
   const totalCount = allResidents.length;
   const carCount = allResidents.filter(r => r.has_car || r.car_status === 'driver').length;
   const podcastCount = allResidents.filter(r => r.ready_for_podcast).length;
+  const inGameCount = allResidents.filter(r => Boolean(r.in_discipline_game)).length;
+  const ambassadorCount = allResidents.filter(r => Boolean(r.ready_to_ambassador)).length;
+  const grillCount = allResidents.filter(r => Boolean(r.ready_to_grill)).length;
+  const hostCount = allResidents.filter(r => Boolean(r.ready_to_host)).length;
+  const organizerCount = allResidents.filter(r => Boolean(r.can_organize)).length;
 
   return (
     <div className="p-4 space-y-4 pb-24 animate-fade-in">
@@ -180,7 +212,7 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
                 border: '1px solid rgba(255, 255, 255, 0.25)'
               }}
             >
-              <span>ИГРА БОГ ДИСЦИПЛИНЫ</span>
+              <span>МАРАФОН БОГ ДИСЦИПЛИНЫ</span>
             </button>
           </div>
         </div>
@@ -224,10 +256,15 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
           onClick={() => {
             setCarOnly(false);
             setPodcastOnly(false);
+            setInGameOnly(false);
+            setAmbassadorOnly(false);
+            setGrillOnly(false);
+            setHostOnly(false);
+            setOrganizerOnly(false);
             setSelectedFolderId(undefined);
           }}
           className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-            !carOnly && !podcastOnly && selectedFolderId === undefined
+            !carOnly && !podcastOnly && !inGameOnly && selectedFolderId === undefined
               ? 'bg-[#D4AF37] text-black shadow-md shadow-[#D4AF37]/20 font-black'
               : 'bg-[#181B20] text-neutral-400 border border-white/10 hover:text-white'
           }`}
@@ -259,33 +296,69 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
           <span>Подкаст ({podcastCount})</span>
         </button>
 
-        {/* Task #99 Part 2: Folder selector if user has folders */}
-        {folders.length > 0 && (
-          <div className="flex items-center gap-1 overflow-x-auto py-0.5">
-            {folders.map(f => (
-              <button
-                key={f.id}
-                onClick={() => setSelectedFolderId(selectedFolderId === f.id ? undefined : f.id)}
-                className={`px-2.5 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1 whitespace-nowrap ${
-                  selectedFolderId === f.id
-                    ? 'bg-amber-400 text-black font-black'
-                    : 'bg-[#181B20] text-amber-200/80 border border-amber-400/30 hover:border-amber-400'
-                }`}
-              >
-                <Folder className="w-3 h-3" />
-                <span>{f.name}</span>
-              </button>
-            ))}
-          </div>
-        )}
+        {/* Task 166: In Game Filter Chip */}
+        <button
+          onClick={() => setInGameOnly(!inGameOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            inGameOnly
+              ? 'bg-blue-500 text-white shadow-md shadow-blue-500/20 font-black'
+              : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-blue-500/50 hover:text-white'
+          }`}
+        >
+          <span>⚡ В игре ({inGameCount})</span>
+        </button>
+
+        {/* Ambassador Filter Chip */}
+        <button
+          onClick={() => setAmbassadorOnly(!ambassadorOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            ambassadorOnly
+              ? 'bg-[#D4AF37] text-black shadow-md font-black'
+              : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-[#D4AF37]/50 hover:text-white'
+          }`}
+        >
+          <span>🎤 Амбассадоры ({ambassadorCount})</span>
+        </button>
+
+        {/* Role Filter Chips: шашлык / хозяюшка / администраторы */}
+        <button
+          onClick={() => setGrillOnly(!grillOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            grillOnly ? 'bg-[#D4AF37] text-black shadow-md font-black' : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-[#D4AF37]/50 hover:text-white'
+          }`}
+        >
+          <span>🍢 Шашлык ({grillCount})</span>
+        </button>
+        <button
+          onClick={() => setHostOnly(!hostOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            hostOnly ? 'bg-[#D4AF37] text-black shadow-md font-black' : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-[#D4AF37]/50 hover:text-white'
+          }`}
+        >
+          <span>🧺 Хозяюшки ({hostCount})</span>
+        </button>
+        <button
+          onClick={() => setOrganizerOnly(!organizerOnly)}
+          className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer flex items-center gap-1.5 ${
+            organizerOnly ? 'bg-[#D4AF37] text-black shadow-md font-black' : 'bg-[#181B20] text-neutral-300 border border-white/10 hover:border-[#D4AF37]/50 hover:text-white'
+          }`}
+        >
+          <span>📣 Администраторы ({organizerCount})</span>
+        </button>
+
+        {/* Папки-фильтры (в т.ч. «Оплатили») убраны из списка участников —
+            CRM-папки доступны во вкладке администратора */}
       </div>
 
-      {/* Stats counter: Показано <отфильтровано> из <всего> */}
-      <div className="flex items-center justify-between text-xs text-neutral-400 px-1">
-        <span>
-          Показано: <b className="text-white">{residents.length}</b> из <b className="text-white">{totalCount}</b>
-        </span>
-        {(search || carOnly || podcastOnly || selectedFolderId !== undefined) && (
+      {/* Stats counter: Показано <отфильтровано> из <всего> and Task 166: В ИГРЕ рядом */}
+      <div className="flex items-center justify-between text-xs text-neutral-400 px-1 flex-wrap gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <span>
+            Показано: <b className="text-white">{Math.min(visibleCount, residents.length)}</b> из <b className="text-white">{residents.length}</b>
+            {residents.length !== totalCount && <span className="text-neutral-500 font-normal"> (всего {totalCount})</span>}
+          </span>
+        </div>
+        {(search || carOnly || podcastOnly || inGameOnly || selectedFolderId !== undefined) && (
           <span className="text-[#D4AF37]">Фильтр активен</span>
         )}
       </div>
@@ -296,8 +369,9 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
           <div className="w-7 h-7 border-2 border-[#D4AF37] border-t-transparent rounded-full animate-spin" />
         </div>
       ) : residents.length > 0 ? (
-        <div className="space-y-3">
-          {residents.map(res => {
+        <>
+          <div className="space-y-3">
+            {residents.slice(0, visibleCount).map(res => {
             const cleanTg = (res.username || res.contact || '').replace('@', '').trim();
             const hasTelegram = cleanTg && !cleanTg.startsWith('+');
             const isExpanded = expandedProfileIds.has(res.id);
@@ -356,26 +430,26 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
                         {Boolean(res.status_3) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-[#D4AF37] text-black flex items-center gap-1 shadow-sm">
                             <Trophy className="w-2.5 h-2.5 fill-black" />
-                            СТАТУС-3 • Партнёр
+                            Партнёр клуба
                           </span>
                         ) : null}
                         {Boolean(res.status_2) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-amber-500 text-black flex items-center gap-1 shadow-sm">
                             <Flame className="w-2.5 h-2.5 fill-black" />
-                            СТАТУС-2 • Амбассадор
+                            Амбассадор
                           </span>
                         ) : null}
                         {Boolean(res.status_1) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-emerald-500 text-black flex items-center gap-1 shadow-sm">
                             <Award className="w-2.5 h-2.5 fill-black" />
-                            СТАТУС-1 • Завсегдатай
+                            Завсегдатай
                           </span>
                         ) : null}
 
                         {/* Point 78: Discipline Game Badge */}
                         {Boolean(res.in_discipline_game) ? (
                           <span className="px-2 py-0.5 rounded-full text-[9px] font-black bg-blue-500/20 text-blue-400 border border-blue-500/40 flex items-center gap-1 shadow-sm">
-                            ⚡ В игре: Бог Дисциплины
+                            ⚡ В игре: Марафон Бог Дисциплины
                           </span>
                         ) : null}
 
@@ -459,6 +533,46 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
             );
           })}
         </div>
+
+        {/* Pagination buttons: Show +10 or Expand All */}
+        {residents.length > visibleCount && (
+          <div className="flex flex-col sm:flex-row gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setVisibleCount(prev => prev + 10)}
+              className="flex-1 py-3 px-4 rounded-2xl bg-gradient-to-r from-[#D4AF37]/25 via-[#D4AF37]/15 to-[#D4AF37]/25 hover:bg-[#D4AF37]/30 text-[#F3E5AB] border border-[#D4AF37]/50 font-bold text-xs flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg active:scale-[0.99]"
+            >
+              <span>👇 Показать ещё (+10)</span>
+              <span className="text-[10px] text-amber-300/80 font-normal">
+                (осталось {residents.length - visibleCount})
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setVisibleCount(residents.length)}
+              className="py-3 px-4 rounded-2xl bg-white/5 hover:bg-white/10 text-neutral-300 hover:text-white border border-white/10 font-bold text-xs flex items-center justify-center gap-1.5 transition-all cursor-pointer active:scale-[0.99]"
+            >
+              <span>Развернуть весь список ({residents.length})</span>
+            </button>
+          </div>
+        )}
+
+        {/* Collapse button when expanded beyond 10 */}
+        {visibleCount >= residents.length && residents.length > 10 && (
+          <div className="flex justify-center pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                setVisibleCount(10);
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              }}
+              className="py-2 px-4 rounded-xl bg-white/5 hover:bg-white/10 text-neutral-400 hover:text-white text-xs font-medium cursor-pointer"
+            >
+              ↑ Свернуть до первых 10
+            </button>
+          </div>
+        )}
+      </>
       ) : (
         <div className="p-8 text-center rounded-2xl bg-[#181B20]/40 border border-dashed border-white/10 text-neutral-400 text-xs space-y-2">
           <p>По вашему запросу ничего не найдено.</p>
@@ -468,6 +582,8 @@ export const ResidentsView: React.FC<ResidentsViewProps> = ({ currentUser }) => 
                 setSearch('');
                 setCarOnly(false);
                 setPodcastOnly(false);
+                setInGameOnly(false);
+                setAmbassadorOnly(false);
                 setSelectedFolderId(undefined);
               }}
               className="text-xs text-[#D4AF37] underline cursor-pointer"

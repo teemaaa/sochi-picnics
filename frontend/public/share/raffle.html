@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>🏆 Розыгрыш золотой VIP-карты 2027 — Пикники Сочи</title>
+
+  <!-- OpenGraph: то, что Telegram показывает карточкой при шеринге -->
+  <meta property="og:site_name" content="Пикники Сочи" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="🏆 РОЗЫГРЫШ ЗОЛОТОЙ VIP-КАРТЫ на весь 2027 год!" />
+  <meta property="og:description" content="🎟 Успей получить лотерейный билет — их всего 1000! Итоги 31 декабря 2026 в 18:00 МСК. Безлимитный бесплатный доступ на все субботние встречи: шашлык, баня, бассейн, окружение." />
+  <meta property="og:image" content="https://pikniki-sochi.ru/raffle/raffle-vip-2027.jpg" />
+  <meta property="og:image:width" content="1024" />
+  <meta property="og:image:height" content="1024" />
+  <meta property="og:url" content="https://pikniki-sochi.ru/share/raffle.html" />
+  <meta name="twitter:card" content="summary_large_image" />
+  <meta name="twitter:title" content="🏆 РОЗЫГРЫШ ЗОЛОТОЙ VIP-КАРТЫ на весь 2027 год!" />
+  <meta name="twitter:description" content="🎟 Успей получить лотерейный билет — их всего 1000!" />
+  <meta name="twitter:image" content="https://pikniki-sochi.ru/raffle/raffle-vip-2027.jpg" />
+  <meta name="theme-color" content="#0D0F12" />
+
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; min-height: 100vh; background: #07080A; color: #fff;
+      font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      display: flex; justify-content: center;
+    }
+    .wrap { width: 100%; max-width: 480px; padding: 20px 16px 40px; display: flex; flex-direction: column; gap: 16px; }
+    .banner { width: 100%; border-radius: 20px; border: 1px solid rgba(212,175,55,.45); box-shadow: 0 12px 30px -10px rgba(212,175,55,.35); display: block; }
+    h1 { font-size: 20px; line-height: 1.25; margin: 4px 0 0; color: #F3E5AB; letter-spacing: .3px; }
+    p { font-size: 14px; line-height: 1.55; color: #D4D4D4; margin: 0; }
+    .gold { color: #D4AF37; font-weight: 700; }
+    .btn {
+      display: block; text-align: center; text-decoration: none; margin-top: 6px;
+      padding: 15px 18px; border-radius: 14px; font-weight: 800; font-size: 15px; color: #0B0B0B;
+      background: linear-gradient(135deg, #F3E5AB 0%, #D4AF37 55%, #AA7C11 100%);
+      box-shadow: 0 10px 24px -8px rgba(212,175,55,.5);
+    }
+    .note { font-size: 12px; color: #8A8A8A; text-align: center; margin-top: 2px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <img class="banner" src="/raffle/raffle-vip-2027.jpg" alt="Розыгрыш золотой VIP-карты 2027" />
+    <h1>🏆 РОЗЫГРЫШ ЗОЛОТОЙ VIP-КАРТЫ на весь 2027 год!</h1>
+    <p>
+      Клубу «Пикники Сочи» 2 года — в честь Дня Рождения разыгрываем <span class="gold">золотую VIP-карту</span>:
+      безлимитный бесплатный доступ на все субботние встречи (шашлык, баня, бассейн, окружение) весь 2027 год.
+    </p>
+    <p>🎟 Лотерейных билетов — <span class="gold">всего 1000</span>. Билет начисляется за каждого друга, который зарегистрируется по твоей ссылке.</p>
+    <p>🗓 Итоги: <span class="gold">31 декабря 2026 в 18:00 МСК</span> — победителя выберет автоматически приложение.</p>
+    <a class="btn" id="joinBtn" href="https://t.me/Pikniki_Sochi_bot">🎫 Забрать билет</a>
+    <div class="note">Пикники Сочи • Клубный нетворкинг • Хоста, Сочи</div>
+  </div>
+  <script>
+    // Deep-link с реферальным id того, кто поделился (?u=<userId>)
+    (function () {
+      var u = new URLSearchParams(location.search).get('u');
+      var id = u && /^[0-9]{1,9}$/.test(u) ? u : null;
+      var btn = document.getElementById('joinBtn');
+      btn.href = 'https://t.me/Pikniki_Sochi_bot' + (id ? '?start=raffle_' + id : '');
+      // В РФ t.me недоступен → открываем бота нативной схемой tg://,
+      // которую обрабатывает само приложение Telegram (без сети к t.me).
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        location.href = 'tg://resolve?domain=Pikniki_Sochi_bot' + (id ? '&start=raffle_' + id : '');
+      });
+    })();
+  </script>
+</body>
+</html>

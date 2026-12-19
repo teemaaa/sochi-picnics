@@ -3,6 +3,15 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App.js';
 import './index.css';
 
+// Register PWA service worker
+if ('serviceWorker' in navigator && window.location.protocol === 'https:') {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(err => {
+      console.warn('PWA service worker registration failed:', err);
+    });
+  });
+}
+
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
     <App />

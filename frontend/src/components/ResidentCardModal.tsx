@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { User, UserFolder } from '../types';
 import { api } from '../services/api';
-import { Trophy, Flame, Award, Send, X, HelpCircle, Gift, Mic, FolderPlus, Check, Edit3, ShieldCheck } from 'lucide-react';
+import { Trophy, Flame, Award, Send, X, HelpCircle, Gift, Mic, FolderPlus, Check, Edit3, ShieldCheck, Sparkles } from 'lucide-react';
 
 interface ResidentCardModalProps {
   resident: User;
@@ -17,7 +17,9 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
       ? `https://t.me/${resident.contact.replace('@', '')}` 
       : null;
 
-  // Folder & Note state
+  const isAdminOrMod = currentUser && (currentUser.role === 'admin' || currentUser.role === 'moderator');
+
+  // Folder & Note state (for admin/moderator CRM only)
   const [folders, setFolders] = useState<UserFolder[]>([]);
   const [memberFolderIds, setMemberFolderIds] = useState<number[]>([]);
   const [note, setNote] = useState('');
@@ -25,8 +27,8 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
   const [noteSaving, setNoteSaving] = useState(false);
 
   useEffect(() => {
-    if (!currentUser || currentUser.id === resident.id) return;
-    // Load folders & note
+    if (!currentUser || currentUser.id === resident.id || !isAdminOrMod) return;
+    // Load folders & note for admin CRM
     const loadUserData = async () => {
       try {
         const [fRes, mRes] = await Promise.all([
@@ -41,7 +43,7 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
       }
     };
     loadUserData();
-  }, [currentUser, resident.id]);
+  }, [currentUser, resident.id, isAdminOrMod]);
 
   const toggleFolder = async (folderId: number) => {
     if (!currentUser) return;
@@ -73,7 +75,7 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in">
+    <div className="fixed inset-0 z-[75] flex items-center justify-center bg-black/85 backdrop-blur-md p-4 animate-fade-in">
       <div 
         className="w-full max-w-sm bg-[#14161A] border-2 border-[#D4AF37]/50 rounded-3xl p-5 shadow-2xl relative space-y-4 max-h-[90vh] overflow-y-auto"
         onClick={e => e.stopPropagation()}
@@ -142,17 +144,17 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
           {resident.status_3 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-[#D4AF37] text-black shadow-md flex items-center gap-1">
               <Trophy className="w-3 h-3 fill-black" />
-              СТАТУС-3 • Партнёр
+              Партнёр клуба
             </span>
           ) : resident.status_2 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-amber-500 text-black shadow-md flex items-center gap-1">
               <Flame className="w-3 h-3 fill-black" />
-              СТАТУС-2 • Амбассадор
+              Амбассадор
             </span>
           ) : resident.status_1 ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-emerald-500 text-black shadow-md flex items-center gap-1">
               <Award className="w-3 h-3 fill-black" />
-              СТАТУС-1 • Завсегдатай
+              Завсегдатай
             </span>
           ) : (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-semibold bg-white/10 text-neutral-300">
@@ -162,7 +164,7 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
 
           {Boolean(resident.in_discipline_game) ? (
             <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-blue-500/20 text-blue-400 border border-blue-500/40 shadow-sm flex items-center gap-1">
-              ⚡ В игре: Бог Дисциплины
+              ⚡ В игре: Марафон Бог Дисциплины
             </span>
           ) : null}
 
@@ -178,6 +180,18 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
               🚗 На авто{resident.car_details ? `: ${resident.car_details}` : ''}
             </span>
           ) : null}
+
+          {/* Networking status badge */}
+          {resident.open_to_networking === false || resident.open_to_networking === 0 ? (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-semibold bg-neutral-800 text-neutral-400 border border-white/5">
+              ⚪️ Знакомства на паузе
+            </span>
+          ) : (
+            <span className="px-2.5 py-1 rounded-xl text-[10px] font-bold bg-emerald-950/60 text-emerald-300 border border-emerald-500/30 shadow-sm flex items-center gap-1">
+              <span>🤝</span>
+              <span>Открыт к общению</span>
+            </span>
+          )}
         </div>
 
         {/* Requests & Offers */}
@@ -207,8 +221,8 @@ export const ResidentCardModal: React.FC<ResidentCardModalProps> = ({ resident, 
           )}
         </div>
 
-        {/* CRM Personal Folders & Notes for Current User (Task #99 Part 2) */}
-        {currentUser && currentUser.id !== resident.id && (
+        {/* CRM Personal Folders & Notes for Current User (Admins and Moderators only) */}
+        {currentUser && currentUser.id !== resident.id && isAdminOrMod && (
           <div className="p-3 rounded-2xl bg-[#0D0F12] border border-[#D4AF37]/30 space-y-2.5 text-xs">
             <div className="flex items-center justify-between">
               <span className="text-[10px] font-bold text-[#D4AF37] uppercase tracking-wider flex items-center gap-1">

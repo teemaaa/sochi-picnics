@@ -1,7 +1,11 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
+import { openTelegramUrl } from '../utils/telegramLinks';
+import { api } from '../services/api';
+import type { User } from '../types';
+import { QrCodeView } from '../components/QrCodeView';
 import {
-  Handshake, FileText, Download, ExternalLink, Send, Check, Copy,
-  Sparkles, Building, Trophy, Users, Flame, Play, Video
+  Handshake, FileText, Download, ExternalLink, Send,
+  Sparkles, Building, Trophy, Users, Flame, Play, Video, Maximize2, X
 } from 'lucide-react';
 
 interface PresentationItem {
@@ -19,96 +23,156 @@ interface PresentationItem {
   icon: any;
 }
 
-export const PartnersView: React.FC = () => {
-  const [copiedContact, setCopiedContact] = useState(false);
+interface Props {
+  user: User;
+}
+
+export const PartnersView: React.FC<Props> = ({ user }) => {
+  const [fullscreenVideo, setFullscreenVideo] = useState<{ url: string; title: string } | null>(null);
+
+  // Партнёрские сертификаты
+  const [myPartners, setMyPartners] = useState<any[]>([]);
+  const [partnersLoading, setPartnersLoading] = useState(true);
+  const [showApply, setShowApply] = useState(false);
+  const [applyName, setApplyName] = useState(user.full_name || '');
+  const [applyDirection, setApplyDirection] = useState('');
+  const [applyContact, setApplyContact] = useState(user.contact || (user.username ? `@${user.username}` : ''));
+  const [applySending, setApplySending] = useState(false);
+  const [applyMsg, setApplyMsg] = useState<string | null>(null);
+  const [qrPartner, setQrPartner] = useState<any | null>(null);
+
+  const loadMyPartners = () => {
+    setPartnersLoading(true);
+    api.getMyPartners(user.id)
+      .then(r => setMyPartners(r.partners || []))
+      .catch(err => console.error('Failed to load my partners:', err))
+      .finally(() => setPartnersLoading(false));
+  };
+
+  useEffect(() => { loadMyPartners(); }, [user.id]);
+
+  const handleApply = async () => {
+    if (applyName.trim().length < 2) { setApplyMsg('Укажите название / имя партнёра'); return; }
+    setApplySending(true);
+    setApplyMsg(null);
+    try {
+      const res = await api.applyPartner({
+        userId: user.id,
+        name: applyName.trim(),
+        direction: applyDirection.trim(),
+        contact: applyContact.trim()
+      });
+      setApplyMsg(res.message || 'Заявка отправлена — админ подтвердит её и выдаст QR.');
+      setShowApply(false);
+      loadMyPartners();
+    } catch (err: any) {
+      setApplyMsg(err?.message || 'Не удалось отправить заявку');
+    } finally {
+      setApplySending(false);
+    }
+  };
 
   const presentations: PresentationItem[] = [
     {
       id: 'pikniki-rossii',
-      title: 'Пикники России — Презентация проекта',
+      title: 'Пикники России',
       subtitle: 'Масштабирование банного нетворкинга и клубных выездов по всей России',
       badge: 'ГЛАВНАЯ',
       isMain: true,
-      size: '1.4 МБ',
+      size: '1.4МБ',
       fileUrl: '/presentations/pikniki-rossii-presentation.pdf',
-      videoTitle: 'Презентационный ролик «Пикники России»',
-      ctaText: 'ВСТУПИТЬ В «ПИКНИКИ РОССИИ»',
+      videoUrl: '/videos/pikniki-rossii.mp4',
+      videoTitle: 'Видео «Пикники России»',
+      ctaText: 'СВЯЗАТЬСЯ ПО ПАРТНЁРСТВУ',
       ctaMessage: 'Здравствуйте! Хочу стать партнёром проекта «Пикники России» в своём городе / открыть филиал.',
       icon: Flame
     },
     {
-      id: 'sodruzhestvo-ekspertov',
-      title: 'Содружество Экспертов и Предпринимателей России',
-      subtitle: 'Объединение ведущих предпринимателей, спикеров и экспертов страны',
-      badge: 'ПРЕДПРИНИМАТЕЛИ',
-      size: '1.1 МБ',
-      fileUrl: '/presentations/sodruzhestvo-ekspertov.pdf',
-      videoTitle: 'Видео «Содружество Экспертов и Предпринимателей»',
-      ctaText: 'ВСТУПИТЬ В СОДРУЖЕСТВО ЭКСПЕРТОВ',
-      ctaMessage: 'Здравствуйте! Хочу вступить в Содружество Экспертов и Предпринимателей России.',
-      icon: Building
+      id: 'bog-distsipliny',
+      title: 'Игра «Марафон Бог Дисциплины»',
+      subtitle: 'RPG-система дисциплины, привычек и командного роста резидентов',
+      badge: 'RPG ИГРА',
+      size: '1.2МБ',
+      fileUrl: '/presentations/bog-distsipliny-game.pdf',
+      videoUrl: '/videos/bog-distsipliny.mp4',
+      videoTitle: 'Геймплей и видео игры «Марафон Бог Дисциплины»',
+      ctaText: 'СВЯЗАТЬСЯ ПО ПАРТНЁРСТВУ',
+      ctaMessage: 'Здравствуйте! Интересует партнерство и участие в игре «Марафон Бог Дисциплины».',
+      icon: Sparkles
+    },
+    {
+      id: 'klub-liderov-sochi',
+      title: 'Клуб Лидеров общественного мнения Сочи',
+      subtitle: 'Региональное сообщество инфлюенсеров, лидеров мнений и медиа-персон Сочи',
+      badge: 'СОЧИ МЕДИА',
+      size: '1.2МБ',
+      fileUrl: '/presentations/klub-liderov-sochi.pdf',
+      videoUrl: '/videos/klub-liderov-sochi.mp4',
+      videoTitle: 'Видео о Клубе лидеров мнений Сочи',
+      ctaText: 'СВЯЗАТЬСЯ ПО ПАРТНЁРСТВУ',
+      ctaMessage: 'Здравствуйте! Интересует сотрудничество с Клубом лидеров общественного мнения Сочи.',
+      icon: Users
     },
     {
       id: 'top-100-liderov',
       title: 'Клуб ТОП 100 Лидеров России по Дисциплине',
       subtitle: 'Закрытое сообщество лидеров дисциплины, спорта и результативности',
       badge: 'ТОП 100',
-      size: '1.0 МБ',
+      size: '1.0МБ',
       fileUrl: '/presentations/top-100-liderov-distsipliny.pdf',
+      videoUrl: '/videos/top-100-liderov.mp4',
       videoTitle: 'Видео о клубе «ТОП 100 Лидеров России по Дисциплине»',
-      ctaText: 'ВСТУПИТЬ В КЛУБ ЛИДЕРОВ',
-      ctaMessage: 'Здравствуйте! Хочу вступить в Клуб ТОП 100 Лидеров России по Дисциплине.',
+      ctaText: 'СВЯЗАТЬСЯ ПО ПАРТНЁРСТВУ',
+      ctaMessage: 'Здравствуйте! Интересует партнерство и участие в Клубе ТОП 100 Лидеров России по Дисциплине.',
       icon: Trophy
     },
     {
-      id: 'klub-liderov-sochi',
-      title: 'Клуб лидеров общественного мнения Сочи',
-      subtitle: 'Региональное сообщество инфлюенсеров, лидеров мнений и медиа-персон Сочи',
-      badge: 'СОЧИ МЕДИА',
-      size: '1.2 МБ',
-      fileUrl: '/presentations/klub-liderov-sochi.pdf',
-      videoTitle: 'Видео о Клубе лидеров мнений Сочи',
-      ctaText: 'ВСТУПИТЬ В КЛУБ ЛИДЕРОВ СОЧИ',
-      ctaMessage: 'Здравствуйте! Хочу вступить в Клуб лидеров общественного мнения Сочи.',
-      icon: Users
-    },
-    {
-      id: 'bog-distsipliny',
-      title: 'Презентация игры «Бог Дисциплины»',
-      subtitle: 'RPG-система дисциплины, привычек и командного роста резидентов',
-      badge: 'RPG ИГРА',
-      size: '1.2 МБ',
-      fileUrl: '/presentations/bog-distsipliny-game.pdf',
-      videoTitle: 'Геймплей и видео-презентация игры «Бог Дисциплины»',
-      ctaText: 'ПРИНЯТЬ УЧАСТИЕ В ИГРЕ',
-      ctaMessage: 'Здравствуйте! Хочу принять участие в игре «Бог Дисциплины».',
-      icon: Sparkles
+      id: 'sodruzhestvo-ekspertov',
+      title: 'Бизнес сообщество «Содружество экспертов и предпринимателей»',
+      subtitle: 'Объединение ведущих предпринимателей, спикеров и экспертов страны',
+      badge: 'ПРЕДПРИНИМАТЕЛИ',
+      size: '1.1МБ',
+      fileUrl: '/presentations/sodruzhestvo-ekspertov.pdf',
+      videoUrl: '/videos/sodruzhestvo-ekspertov.mp4',
+      videoTitle: 'Видео «Содружество Экспертов и Предпринимателей»',
+      ctaText: 'СВЯЗАТЬСЯ ПО ПАРТНЁРСТВУ',
+      ctaMessage: 'Здравствуйте! Интересует сотрудничество в рамках Содружества Экспертов и Предпринимателей России.',
+      icon: Building
     }
   ];
-
-  const handleCopyContact = () => {
-    navigator.clipboard.writeText('@Olegkabakov');
-    setCopiedContact(true);
-    setTimeout(() => setCopiedContact(false), 2500);
-  };
 
   const handleOpenTgPartner = () => {
     const text = encodeURIComponent('Здравствуйте! Интересует сотрудничество и партнерство в проекте «Пикники».');
     const tgUrl = `https://t.me/Olegkabakov?text=${text}`;
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
-    } else {
-      window.open(tgUrl, '_blank');
-    }
+    openTelegramUrl(tgUrl);
   };
 
   const handleJoinProject = (item: PresentationItem) => {
     const text = encodeURIComponent(item.ctaMessage);
     const tgUrl = `https://t.me/Olegkabakov?text=${text}`;
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
-    } else {
-      window.open(tgUrl, '_blank');
+    openTelegramUrl(tgUrl);
+  };
+
+  const handleToggleFullscreen = (videoEl: HTMLVideoElement | null, item: PresentationItem) => {
+    if (!videoEl) {
+      setFullscreenVideo({ url: item.videoUrl!, title: item.videoTitle });
+      return;
+    }
+
+    try {
+      if (videoEl.requestFullscreen) {
+        videoEl.requestFullscreen().catch(() => {
+          setFullscreenVideo({ url: item.videoUrl!, title: item.videoTitle });
+        });
+      } else if ((videoEl as any).webkitEnterFullscreen) {
+        (videoEl as any).webkitEnterFullscreen();
+      } else if ((videoEl as any).webkitRequestFullscreen) {
+        (videoEl as any).webkitRequestFullscreen();
+      } else {
+        setFullscreenVideo({ url: item.videoUrl!, title: item.videoTitle });
+      }
+    } catch {
+      setFullscreenVideo({ url: item.videoUrl!, title: item.videoTitle });
     }
   };
 
@@ -123,7 +187,7 @@ export const PartnersView: React.FC = () => {
             </div>
             <div>
               <h1 className="text-sm sm:text-base font-black text-white uppercase tracking-wider">
-                ПАРТНЁРАМ И ИНВЕСТОРАМ
+                ФРАНШИЗА И ИНВЕСТИЦИИ
               </h1>
               <span className="text-[10px] text-[#D4AF37] font-semibold tracking-wider">
                 МАСШТАБИРОВАНИЕ И СОТРУДНИЧЕСТВО
@@ -139,10 +203,11 @@ export const PartnersView: React.FC = () => {
         {/* Message from Founder */}
         <div className="p-4 rounded-2xl bg-black/50 border border-white/5 space-y-2">
           <p className="text-xs text-white font-medium leading-relaxed">
-            Здравствуйте! Мы рады видеть вас в нашем клубе.
+            Здравствуйте!<br />
+            Мы рады видеть вас в нашем клубе.
           </p>
           <p className="text-xs text-neutral-300 leading-relaxed">
-            Если вам интересно сотрудничество, как <b>партнёр</b>, <b>инвестор</b> или у вас есть другие предложения по масштабированию и совместным проектам — нажмите кнопку ниже, и мы свяжемся с вами!
+            Хотите стать нашим <b>франчайзи</b>, <b>партнёром</b> — напишите нам.
           </p>
         </div>
 
@@ -154,17 +219,21 @@ export const PartnersView: React.FC = () => {
             className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-[#D4AF37]/25 hover:opacity-95 active:scale-[0.99] transition-all cursor-pointer"
           >
             <Send className="w-4 h-4 fill-black" />
-            <span>СВЯЗАТЬСЯ ПО ПАРТНЁРСТВУ</span>
+            <span>НАПИШИТЕ</span>
           </button>
 
-          <button
-            type="button"
-            onClick={handleCopyContact}
-            className="w-full py-2.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-[11px] font-bold text-neutral-300 flex items-center justify-center gap-1.5 border border-white/10 transition-colors cursor-pointer"
-          >
-            {copiedContact ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5 text-[#D4AF37]" />}
-            <span>{copiedContact ? 'Контакт @Olegkabakov скопирован!' : 'Олег Кабаков (@Olegkabakov)'}</span>
-          </button>
+        </div>
+
+        {/* Видео о франшизе */}
+        <div className="overflow-hidden">
+          <video
+            src="/videos/franshiza.mp4"
+            poster="/videos/franshiza-poster.jpg"
+            controls
+            playsInline
+            preload="metadata"
+            className="w-full max-h-[440px] object-contain"
+          />
         </div>
       </div>
 
@@ -254,13 +323,32 @@ export const PartnersView: React.FC = () => {
                 {/* Video Area (Task 133‼️) */}
                 <div className="space-y-2 pt-1">
                   {item.videoUrl ? (
-                    <div className="rounded-xl overflow-hidden border border-[#D4AF37]/35 bg-black aspect-video relative shadow-inner">
+                    <div className="rounded-xl overflow-hidden border border-[#D4AF37]/35 bg-black aspect-video relative shadow-inner group">
                       <video
+                        id={`video-${item.id}`}
                         src={item.videoUrl}
+                        poster={item.videoUrl.replace(/\.mp4$/, '-poster.jpg')}
                         controls
                         playsInline
+                        webkit-playsinline="true"
+                        x-webkit-airplay="allow"
+                        controlsList="nodownload"
+                        preload="metadata"
                         className="w-full h-full object-cover"
                       />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          const el = document.getElementById(`video-${item.id}`) as HTMLVideoElement;
+                          handleToggleFullscreen(el, item);
+                        }}
+                        className="absolute top-2 right-2 py-1 px-2 rounded-lg bg-black/75 hover:bg-black/95 text-[#F3E5AB] border border-[#D4AF37]/50 backdrop-blur-md transition-all cursor-pointer shadow-lg flex items-center gap-1.5 text-[10px] font-bold z-10 hover:scale-105 active:scale-95"
+                        title="Открыть на весь экран"
+                      >
+                        <Maximize2 className="w-3.5 h-3.5 text-[#D4AF37]" />
+                        <span>На весь экран</span>
+                      </button>
                     </div>
                   ) : (
                     <div className="p-3 rounded-xl bg-black/60 border border-dashed border-[#D4AF37]/35 flex items-center justify-between gap-3 shadow-inner">
@@ -299,6 +387,36 @@ export const PartnersView: React.FC = () => {
           })}
         </div>
       </div>
+
+      {/* Fallback In-App Fullscreen Modal Player (Task: Fullscreen on Mac & Telegram WebApp) */}
+      {fullscreenVideo && (
+        <div className="fixed inset-0 z-50 bg-black/95 backdrop-blur-xl flex flex-col justify-center items-center p-3 sm:p-6 animate-fade-in">
+          <div className="w-full max-w-4xl flex items-center justify-between pb-3 text-white">
+            <span className="text-xs sm:text-sm font-bold text-[#F3E5AB] truncate">
+              {fullscreenVideo.title}
+            </span>
+            <button
+              type="button"
+              onClick={() => setFullscreenVideo(null)}
+              className="p-2 rounded-xl bg-white/10 hover:bg-white/20 text-white flex items-center gap-1.5 text-xs font-bold transition-all cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+              <span>Закрыть</span>
+            </button>
+          </div>
+          <div className="w-full max-w-4xl rounded-2xl overflow-hidden bg-black border border-[#D4AF37]/40 shadow-2xl relative aspect-video max-h-[80vh]">
+            <video
+              src={fullscreenVideo.url}
+              poster={fullscreenVideo.url.replace(/\.mp4$/, '-poster.jpg')}
+              controls
+              autoPlay
+              playsInline
+              webkit-playsinline="true"
+              className="w-full h-full object-contain"
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };

@@ -24,11 +24,23 @@ export const WebAuthModal: React.FC<Props> = ({ botUsername, onAuthenticated }) 
       setLoading(true);
       setError(null);
       const savedRef = sessionStorage.getItem('picnics_referrer_id') || localStorage.getItem('picnics_referrer_id');
+      const savedSource = sessionStorage.getItem('picnics_referral_source') || localStorage.getItem('picnics_referral_source') || undefined;
       const referrerId = savedRef && /^\d+$/.test(savedRef) ? Number(savedRef) : undefined;
-      const res = await api.webLogin(contact.trim(), referrerId);
+      const res = await api.webLogin(contact.trim(), referrerId, savedSource);
       if (res.user) {
         localStorage.setItem('picnics_user', JSON.stringify(res.user));
-        localStorage.setItem('user_telegram_id', res.user.telegram_id);
+        localStorage.setItem('user_telegram_id', String(res.user.telegram_id || res.user.id));
+        localStorage.setItem('picnics_user_id', String(res.user.id));
+        if (res.user.username) {
+          localStorage.setItem('picnics_username', res.user.username);
+        }
+        try {
+          const maxAge = 31536000;
+          document.cookie = `picnics_user_id=${res.user.id}; path=/; max-age=${maxAge}; SameSite=Lax`;
+          if (res.user.telegram_id) {
+            document.cookie = `picnics_tg_id=${res.user.telegram_id}; path=/; max-age=${maxAge}; SameSite=Lax`;
+          }
+        } catch {}
         onAuthenticated(res.user);
       }
     } catch (err: any) {
@@ -113,6 +125,24 @@ export const WebAuthModal: React.FC<Props> = ({ botUsername, onAuthenticated }) 
         <div className="mt-5 flex items-center justify-center gap-1.5 text-[11px] text-neutral-500">
           <ShieldCheck className="w-3.5 h-3.5 text-[#D4AF37]" />
           <span>Конфиденциально и только для резидентов</span>
+        </div>
+
+        {/* Реквизиты оператора — требование модерации Telegram Mini App */}
+        <div className="mt-4 pt-4 border-t border-white/10 text-center space-y-1">
+          <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">
+            Реквизиты
+          </div>
+          <div className="text-[11px] text-neutral-300 leading-snug">
+            Шокуров Павел Александрович
+            <br />
+            ИНН 026505074978 · ОГРНИП 325028000139224
+          </div>
+          <a
+            href="/offer.html"
+            className="inline-block mt-1 text-[11px] text-[#D4AF37] underline underline-offset-2"
+          >
+            Публичная оферта
+          </a>
         </div>
       </div>
     </div>

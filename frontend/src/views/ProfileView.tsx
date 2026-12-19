@@ -1,18 +1,23 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { User, ReferralItem, BonusTransaction, PhotoItem } from '../types';
 import { api } from '../services/api';
+import { QrCodeView } from '../components/QrCodeView';
+import ShareSheetModal from '../components/ShareSheetModal';
 import {
   Flame, Gift, Copy, Check, Share2, Users,
   Edit3, Sparkles, QrCode, Settings, AlertCircle,
-  Video, Send, Image as ImageIcon, Plus, Trash2, X, Bell, Trophy
+  Video, Send, Image as ImageIcon, Plus, Trash2, X, Bell, Trophy,
+  Smartphone, Download, ExternalLink, Play
 } from 'lucide-react';
 
 interface Props {
   user: User;
   onUserUpdated: (user: User) => void;
+  onShowBloggerModal?: () => void;
+  onOpenPncTransfer?: () => void;
 }
 
-export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
+export const ProfileView: React.FC<Props> = ({ user, onUserUpdated, onShowBloggerModal, onOpenPncTransfer }) => {
   const [referrals, setReferrals] = useState<ReferralItem[]>([]);
   const [transactions, setTransactions] = useState<BonusTransaction[]>([]);
   const [myPhotos, setMyPhotos] = useState<PhotoItem[]>([]);
@@ -23,6 +28,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   const [copiedWeb, setCopiedWeb] = useState(false);
   const [copiedCard, setCopiedCard] = useState(false);
   const [copiedMainShare, setCopiedMainShare] = useState(false);
+  const [shareSheet, setShareSheet] = useState<{ title: string; text: string; url: string } | null>(null);
 
   // Notifications toggle state
   const [notificationsEnabled, setNotificationsEnabled] = useState(user.notifications_enabled !== 0 && user.notifications_enabled !== false);
@@ -38,14 +44,62 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   const [refBroadcastSending, setRefBroadcastSending] = useState(false);
   const [refBroadcastReport, setRefBroadcastReport] = useState<string | null>(null);
 
+  // PWA State & Installation Guide
+  const [showPwaModal, setShowPwaModal] = useState(false);
+  const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
+  const [pwaInstalled, setPwaInstalled] = useState(false);
+  const [copiedAppUrl, setCopiedAppUrl] = useState(false);
+
+  useEffect(() => {
+    const handleBeforeInstall = (e: Event) => {
+      e.preventDefault();
+      setDeferredPrompt(e);
+    };
+
+    window.addEventListener('beforeinstallprompt', handleBeforeInstall);
+
+    if (window.matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone) {
+      setPwaInstalled(true);
+    }
+
+    return () => {
+      window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
+    };
+  }, []);
+
+  const handleInstallPwa = async () => {
+    if (deferredPrompt) {
+      try {
+        deferredPrompt.prompt();
+        const { outcome } = await deferredPrompt.userChoice;
+        if (outcome === 'accepted') {
+          setPwaInstalled(true);
+        }
+        setDeferredPrompt(null);
+      } catch (err) {
+        console.warn('Install prompt error:', err);
+      }
+    }
+    setShowPwaModal(true);
+  };
+
   // Photo Upload Modal State
   const [showPhotoModal, setShowPhotoModal] = useState(false);
   const [photoBase64, setPhotoBase64] = useState<string | null>(null);
+  const [photoKind, setPhotoKind] = useState<'photo' | 'video'>('photo');
+  const [photoNotice, setPhotoNotice] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!photoNotice) return;
+    const t = setTimeout(() => setPhotoNotice(null), 14000);
+    return () => clearTimeout(t);
+  }, [photoNotice]);
   const [photoCaption, setPhotoCaption] = useState('');
   const [photoIsPublic, setPhotoIsPublic] = useState(true);
   const [photoSubmitting, setPhotoSubmitting] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [fullscreenPhoto, setFullscreenPhoto] = useState<string | null>(null);
+  const [fullscreenIsVideo, setFullscreenIsVideo] = useState(false);
 
   // Edit questionnaire modal
   const [showEdit, setShowEdit] = useState(false);
@@ -60,8 +114,31 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   );
   const [editCarDetails, setEditCarDetails] = useState(user.car_details || '');
   const [editReadyForPodcast, setEditReadyForPodcast] = useState<boolean>(Boolean(user.ready_for_podcast));
+  const [myPacks, setMyPacks] = useState<Array<{
+    id: number; amount_rub: number; passes_count: number; bonuses_awarded: number;
+    status: string; receipt_url: string | null; created_at: string; confirmed_at: string | null;
+  }>>([]);
+
+  useEffect(() => {
+    let cancelled = false;
+    api.getMyPacks(user.id)
+      .then(res => { if (!cancelled) setMyPacks(res.packs || []); })
+      .catch(() => { /* пакетов может не быть — это не ошибка */ });
+    return () => { cancelled = true; };
+  }, [user.id]);
+  const [editReadyToGrill, setEditReadyToGrill] = useState<boolean>(Boolean(user.ready_to_grill));
+  const [editReadyToHost, setEditReadyToHost] = useState<boolean>(Boolean(user.ready_to_host));
+  const [editCanOrganize, setEditCanOrganize] = useState<boolean>(Boolean(user.can_organize));
+  const [editAmbassador, setEditAmbassador] = useState<boolean>(Boolean(user.ready_to_ambassador));
+  const [editOpenToNetworking, setEditOpenToNetworking] = useState<boolean>(user.open_to_networking !== false && user.open_to_networking !== 0);
+  const [editIsBlogger, setEditIsBlogger] = useState<boolean>(Boolean(user.is_blogger));
   const [editError, setEditError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  // Скролл к первому незаполненному обязательному полю при сохранении
+  const firstFieldRef = useRef<HTMLDivElement>(null);
+  const nicheFieldRef = useRef<HTMLDivElement>(null);
+  const contactFieldRef = useRef<HTMLDivElement>(null);
 
   const NICHE_CHIPS = ['IT', 'Маркетинг', 'Инвестиции', 'Недвижимость', 'Селлер / E-com', 'Строительство', 'Услуги / Эксперт'];
 
@@ -72,13 +149,9 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   const isEditOffersValid = editOffers.trim().length >= 5;
   const isEditContactValid = editContact.trim().length >= 3;
 
-  const isEditFormValid =
-    isEditFirstValid &&
-    isEditLastValid &&
-    isEditNicheValid &&
-    isEditRequestsValid &&
-    isEditOffersValid &&
-    isEditContactValid;
+  // Обязательные поля (со звёздочкой): Имя, Сфера деятельности, Контакт.
+  // Фамилия / Мой запрос / Чем полезен — необязательные: если пусто, бэкенд
+  // оставляет прежнее значение (COALESCE(NULLIF(...)) в profile.ts).
 
   const loadProfile = async () => {
     try {
@@ -98,7 +171,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
       const bot = user.botUsername || 'Pikniki_Sochi_bot';
       setBotUsername(bot);
       setTgLink(`https://t.me/${bot}?start=ref_${user.id}`);
-      setWebLink(`https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`);
+      setWebLink(`${window.location.origin}/?ref=${user.id}`);
     } catch (err) {
       console.error('Failed to load profile:', err);
     }
@@ -120,13 +193,15 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   };
 
   const handleShareTelegram = () => {
-    const fullText = `Сообщество предпринимателей и активных людей Сочи.\n\nКаждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг\n\n🤝 40 человек\n💰 990 руб/чел\n\n❤️ ПРИСОЕДИНЯЙТЕСЬ ${tgLink}`;
-    const url = `https://t.me/share/url?text=${encodeURIComponent(fullText)}`;
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(url);
-    } else {
-      window.open(url, '_blank');
-    }
+    // Выбор канала: Telegram / WhatsApp / VK / копирование (ссылки — на pikniki-sochi.ru)
+    setShareSheet({
+      title: 'Приглашение в клуб',
+      text:
+        `Сообщество предпринимателей и активных людей Сочи.\n\n` +
+        `Каждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг\n\n` +
+        `🤝 40 человек\n💰 990 руб/чел\n\n❤️ ПРИСОЕДИНЯЙТЕСЬ:`,
+      url: `https://t.me/${botUsername || 'Pikniki_Sochi_bot'}?start=ref_${user.id}`
+    });
   };
 
   // Task #100: Unified Golden "ПОДЕЛИТЬСЯ" Button
@@ -134,40 +209,16 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
     const residentName = user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'Резидент клуба';
     const residentNiche = user.niche || 'Бизнес & IT';
 
-    const fullMessage =
-`Сообщество предпринимателей и активных людей Сочи.
-
-Каждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг
-
-🤝 40 человек
-💰 990 руб/чел
-
-🌲 Резидент «Пикники Сочи»
-👤 ${residentName}
-💼 ${residentNiche}
-
-❤️ ПРИСОЕДИНЯЙТЕСЬ:
-📲 В Telegram: https://t.me/${botUsername}?start=ref_${user.id}
-🌐 В браузере: https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`;
-
-    const tgShareUrl = `https://t.me/share/url?text=${encodeURIComponent(fullMessage)}`;
-
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgShareUrl);
-    } else if (navigator.share) {
-      navigator.share({
-        title: 'Пикники Сочи — Клубный Нетворкинг',
-        text: fullMessage,
-      }).catch(() => {
-        navigator.clipboard.writeText(fullMessage);
-        setCopiedMainShare(true);
-        setTimeout(() => setCopiedMainShare(false), 2500);
-      });
-    } else {
-      navigator.clipboard.writeText(fullMessage);
-      setCopiedMainShare(true);
-      setTimeout(() => setCopiedMainShare(false), 2500);
-    }
+    setShareSheet({
+      title: 'Поделиться приглашением',
+      text:
+        `Сообщество предпринимателей и активных людей Сочи.\n\n` +
+        `Каждая суббота с 12:00 до 17:00 Баня + Пикник + Шашлык + Нетворкинг\n\n` +
+        `🤝 40 человек\n💰 990 руб/чел\n\n` +
+        `🌲 Резидент «Пикники Сочи»\n👤 ${residentName}\n💼 ${residentNiche}\n\n` +
+        `❤️ ПРИСОЕДИНЯЙТЕСЬ:`,
+      url: `https://pikniki-sochi.ru/?ref=${user.id}`
+    });
   };
 
   // Task #98: Send promo video to user's Telegram
@@ -233,19 +284,25 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      setPhotoError('Размер фото не должен превышать 15 МБ');
+    const isVideo = file.type.startsWith('video/');
+    const limitMB = isVideo ? 30 : 15;
+    if (file.size > limitMB * 1024 * 1024) {
+      setPhotoError(isVideo ? 'Видео больше 30 МБ — обрежьте ролик' : 'Размер фото не должен превышать 15 МБ');
       return;
     }
     const reader = new FileReader();
-    reader.onload = () => setPhotoBase64(reader.result as string);
+    reader.onload = () => {
+      setPhotoBase64(reader.result as string);
+      setPhotoKind(isVideo ? 'video' : 'photo');
+      setPhotoError(null);
+    };
     reader.readAsDataURL(file);
   };
 
   const handleUploadMyPhoto = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!photoBase64) {
-      setPhotoError('Выберите фотографию');
+      setPhotoError('Выберите фото или видео');
       return;
     }
     try {
@@ -257,10 +314,17 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
         caption: photoCaption.trim() || undefined,
         is_public: photoIsPublic
       });
+      const wasVideo = photoKind === 'video';
       setPhotoBase64(null);
+      setPhotoKind('photo');
       setPhotoCaption('');
       setShowPhotoModal(false);
       loadProfile();
+      if (wasVideo) {
+        setPhotoNotice('Видео загружено и обрабатывается — превью появится через несколько секунд');
+        setTimeout(() => loadProfile(), 8000);
+        setTimeout(() => loadProfile(), 20000);
+      }
     } catch (err: any) {
       setPhotoError(err?.response?.data?.error || 'Ошибка загрузки фото');
     } finally {
@@ -279,22 +343,17 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
   };
 
   const handleShareMyPhoto = (photo: PhotoItem) => {
-    const botName = botUsername || 'Pikniki_Sochi_bot';
-    const refL = `https://t.me/${botName}?start=ref_${user.id}`;
-    const webL = `https://pikniki-sochi.bog-distsipliny.ru/?ref=${user.id}`;
+    const webL = `https://pikniki-sochi.ru/?ref=${user.id}`;
     const text =
       `📸 Фото с банного пикника!\n\n` +
       (photo.caption ? `«${photo.caption}»\n\n` : '') +
-      `🌲 Присоединяйтесь к нам в сообщество «Пикники Сочи»:\n` +
-      `📲 В Telegram: ${refL}\n` +
-      `🌐 В браузере: ${webL}`;
+      `🌲 Присоединяйтесь к нам в сообщество «Пикники Сочи»!`;
 
-    const tgUrl = `https://t.me/share/url?text=${encodeURIComponent(text)}`;
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgUrl);
-    } else {
-      window.open(tgUrl, '_blank');
-    }
+    setShareSheet({
+      title: 'Поделиться фото',
+      text,
+      url: webL
+    });
   };
 
   const handleShareResidentCard = () => {
@@ -315,17 +374,13 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
 👤 ${residentName}
 💼 ${residentNiche}
 
-❤️ ПРИСОЕДИНЯЙТЕСЬ ${cardUrl}`;
+❤️ ПРИСОЕДИНЯЙТЕСЬ`;
 
-    const tgShareUrl = `https://t.me/share/url?text=${encodeURIComponent(fullMessage)}`;
-
-    if ((window as any).Telegram?.WebApp?.openTelegramLink) {
-      (window as any).Telegram.WebApp.openTelegramLink(tgShareUrl);
-    } else {
-      navigator.clipboard.writeText(fullMessage);
-      setCopiedCard(true);
-      setTimeout(() => setCopiedCard(false), 2500);
-    }
+    setShareSheet({
+      title: 'Поделиться визиткой',
+      text: fullMessage,
+      url: cardUrl
+    });
   };
 
   const openEditModal = () => {
@@ -337,39 +392,68 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
     setEditContact(user.contact || (user.username ? `@${user.username}` : ''));
     setEditCarStatus(user.car_status || (user.has_car ? 'driver' : 'none'));
     setEditCarDetails(user.car_details || '');
-    setEditReadyForPodcast(Boolean(user.ready_for_podcast));
+    // По требованию: все ДА/НЕТ-строки изначально показывают НЕТ,
+    // чтобы резиденты осознанно нажимали ДА.
+    setEditReadyForPodcast(false);
+    setEditReadyToGrill(false);
+    setEditReadyToHost(false);
+    setEditCanOrganize(false);
+    setEditAmbassador(false);
+    setEditOpenToNetworking(false);
+    setEditIsBlogger(false);
     setEditError(null);
     setShowEdit(true);
   };
 
   const handleSaveProfile = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editNiche.trim()) {
-      setEditError('Укажите сферу деятельности (например: IT, Маркетинг)');
+
+    // Проверяем обязательные поля по порядку формы и скроллим к первому пустому.
+    const requiredChecks = [
+      { valid: isEditFirstValid, ref: firstFieldRef },
+      { valid: isEditNicheValid, ref: nicheFieldRef },
+      { valid: isEditContactValid, ref: contactFieldRef },
+    ];
+    const firstInvalid = requiredChecks.find(c => !c.valid);
+    if (firstInvalid) {
+      setEditError('Заполните поля со звёздочкой: Имя, Сфера деятельности, Контакт');
+      requestAnimationFrame(() => {
+        firstInvalid.ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      });
       return;
     }
-    if (!isEditFormValid) {
-      setEditError('Заполните все обязательные поля анкеты');
-      return;
-    }
+
     try {
       setSaving(true);
       setEditError(null);
-      const res = await api.updateProfile({
+      const payload: Parameters<typeof api.updateProfile>[0] = {
         userId: user.id,
         first_name: editFirst.trim(),
-        last_name: editLast.trim(),
         niche: editNiche.trim(),
-        requests: editRequests.trim(),
-        offers: editOffers.trim(),
         contact: editContact.trim(),
         has_car: editCarStatus === 'driver',
         car_status: editCarStatus,
         car_details: editCarDetails.trim(),
-        ready_for_podcast: editReadyForPodcast ? 1 : 0
-      });
+        ready_for_podcast: editReadyForPodcast ? 1 : 0,
+        ready_to_grill: editReadyToGrill ? 1 : 0,
+        ready_to_host: editReadyToHost ? 1 : 0,
+        can_organize: editCanOrganize ? 1 : 0,
+        ready_to_ambassador: editAmbassador ? 1 : 0,
+        open_to_networking: editOpenToNetworking ? 1 : 0,
+        is_blogger: editIsBlogger ? 1 : 0
+      };
+      // Необязательные поля отправляем только если заполнены корректно:
+      // иначе бэкенд вернёт 400, а так он сохранит прежнее значение.
+      if (isEditLastValid) payload.last_name = editLast.trim();
+      if (isEditRequestsValid) payload.requests = editRequests.trim();
+      if (isEditOffersValid) payload.offers = editOffers.trim();
+      const res = await api.updateProfile(payload);
       if (res.user) {
+        const becameBlogger = !user.is_blogger && Boolean(res.user.is_blogger);
         onUserUpdated(res.user);
+        if (becameBlogger && onShowBloggerModal) {
+          onShowBloggerModal();
+        }
         setShowEdit(false);
       }
     } catch (e: any) {
@@ -426,20 +510,117 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
           </span>
         </div>
 
-        <div className="relative z-10 py-1">
-          <h2 className="text-xl sm:text-2xl font-black uppercase text-black tracking-wider drop-shadow-sm truncate">
-            {user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'РЕЗИДЕНТ КЛУБА'}
+        <div className="relative z-10">
+          {user.niche && (
+            <div className="text-[10px] font-bold uppercase tracking-[0.28em] text-amber-950/70 mb-1 truncate">
+              {user.niche}
+            </div>
+          )}
+          <h2
+            className="text-2xl sm:text-3xl font-black uppercase tracking-[0.14em] text-neutral-950 leading-tight break-words"
+            style={{ textShadow: '0 1px 0 rgba(255,255,255,0.45), 0 -1px 1px rgba(90,60,0,0.35)' }}
+          >
+            {(user.full_name || `${user.first_name || ''} ${user.last_name || ''}`.trim() || 'РЕЗИДЕНТ КЛУБА').toUpperCase()}
           </h2>
         </div>
 
         <div className="relative z-10 pt-2 border-t border-black/15 flex items-center justify-between text-xs font-black text-black">
-          <span className="tracking-widest text-[11px]">ГОДЕН ДО: 12/26</span>
+          <span className="tracking-widest text-[11px]">ГОДЕН ДО: 12/27</span>
           <div className="px-2.5 py-1 rounded-xl bg-black/20 border border-black/25 flex items-center gap-1.5 shadow-sm">
-            <span>{user.bonus_balance || 0}</span>
-            <span>PNC</span>
+            <span>{(user.bonus_balance || 0).toLocaleString('ru-RU')}</span>
+            <span>бонусов</span>
           </div>
         </div>
       </div>
+
+      {/* Явный баланс бонусов: сколько есть и на сколько посещений хватит */}
+      <div className="p-3.5 rounded-2xl bg-[#181B20] border border-[#D4AF37]/25 flex items-center justify-between gap-3">
+        <div>
+          <div className="text-[10px] uppercase font-bold tracking-wider text-neutral-400">Мои бонусы</div>
+          <div className="text-lg font-black text-[#D4AF37] leading-tight">
+            {(user.bonus_balance || 0).toLocaleString('ru-RU')}
+          </div>
+          <div className="text-[10px] text-neutral-400">
+            хватает на {Math.floor((user.bonus_balance || 0) / 1000)} посещ. · 1 посещение = 1 000
+          </div>
+        </div>
+        <button
+          type="button"
+          onClick={() => onOpenPncTransfer?.()}
+          className="px-3 py-2 rounded-xl bg-sky-500/15 border border-sky-500/35 text-[11px] font-bold text-sky-300 hover:bg-sky-500/25 transition-all cursor-pointer shrink-0"
+        >
+          💸 Передать бонусы
+        </button>
+      </div>
+
+      {/* ======================================================== */}
+      {/* БЛОК 1: ПРИЛОЖЕНИЕ НА ТЕЛЕФОН (PWA) — сразу под картой   */}
+      {/* ======================================================== */}
+      <div className="p-5 rounded-3xl bg-[#181B20] border border-sky-500/30 space-y-3.5 shadow-xl relative overflow-hidden">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-sky-400" />
+            <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+              📱 ПРИЛОЖЕНИЕ НА ТЕЛЕФОН
+            </h3>
+          </div>
+          {pwaInstalled ? (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+              Установлено
+            </span>
+          ) : (
+            <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-sky-500/20 text-sky-300 border border-sky-500/30">
+              PWA Standalone
+            </span>
+          )}
+        </div>
+
+        <p className="text-xs text-neutral-300 leading-relaxed font-normal">
+          Установите «Пикники Сочи» прямо на домашний экран своего смартфона (iPhone или Android). Приложение открывается мгновенно, работает на весь экран и доступно даже без открытия Telegram!
+        </p>
+
+        <button
+          type="button"
+          onClick={handleInstallPwa}
+          className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-sky-500 via-blue-600 to-[#D4AF37] text-white text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-sky-500/20 hover:opacity-95 active:scale-[0.99] cursor-pointer"
+        >
+          <Download className="w-4 h-4 stroke-[2.5]" />
+          <span>📲 Установить приложение на телефон</span>
+        </button>
+      </div>
+
+      {/* Спецпредложение: купленные пакеты проходок */}
+      {myPacks.length > 0 && (
+        <div className="p-3.5 rounded-2xl bg-[#181B20] border border-[#D4AF37]/30 space-y-2">
+          <div className="text-xs font-bold text-[#F3E5AB] flex items-center gap-2">
+            <Flame className="w-4 h-4 text-[#D4AF37]" />
+            <span>Новогодний сюрприз · 10 посещений</span>
+          </div>
+          {myPacks.map(p => (
+            <div key={p.id} className="flex items-center justify-between text-[11px]">
+              <div className="min-w-0">
+                <div className="text-white font-semibold">
+                  🎫 {p.passes_count} проходок · {Number(p.amount_rub).toLocaleString('ru-RU')} ₽
+                </div>
+                <div className="text-neutral-400 text-[10px]">
+                  {p.status === 'confirmed'
+                    ? `✅ подтверждён · начислено ${Number(p.bonuses_awarded).toLocaleString('ru-RU')} бонусов`
+                    : p.status === 'rejected'
+                    ? '❌ чек отклонён'
+                    : '⏳ чек на проверке у администратора'}
+                </div>
+              </div>
+              <span className="text-[10px] text-neutral-500 shrink-0">
+                {new Date(p.created_at).toLocaleDateString('ru-RU')}
+              </span>
+            </div>
+          ))}
+          <p className="text-[10px] text-neutral-500 leading-snug">
+            Бонусами можно оплатить проходку и другому участнику — при записи укажите количество билетов
+            и выберите человека.
+          </p>
+        </div>
+      )}
 
       {/* Task #103: Notifications & Preferences Toggle */}
       <div className="p-3.5 rounded-2xl bg-[#181B20] border border-white/10 flex items-center justify-between shadow-lg">
@@ -486,11 +667,11 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
             {Boolean(user.status_network_master)
               ? '👑 МАСТЕР СЕТИ'
               : Boolean(user.status_3)
-              ? '🌟 СТАТУС-3 • ПАРТНЁР'
+              ? '🌟 ПАРТНЁР'
               : Boolean(user.status_2)
-              ? '⚡ СТАТУС-2 • АМБАССАДОР'
+              ? '⚡ АМБАССАДОР'
               : Boolean(user.status_1)
-              ? '🌿 СТАТУС-1 • ЗАВСЕГДАТАЙ'
+              ? '🌿 ЗАВСЕГДАТАЙ'
               : '🌱 РЕЗИДЕНТ'}
           </span>
         </div>
@@ -511,7 +692,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 <span className="text-base">🌿</span>
                 <div>
                   <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>СТАТУС-1: Завсегдатай</span>
+                    <span>Завсегдатай</span>
                     {Boolean(user.status_1) && (
                       <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-emerald-500 text-black">
                         АКТИВЕН
@@ -540,7 +721,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 <span className="text-base">⚡</span>
                 <div>
                   <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>СТАТУС-2: Амбассадор</span>
+                    <span>Амбассадор</span>
                     {Boolean(user.status_2) && (
                       <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-amber-500 text-black">
                         АКТИВЕН
@@ -557,7 +738,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
               </div>
             </div>
             <div className="mt-1.5 pt-1.5 border-t border-white/5 text-[10px] text-neutral-300">
-              🎁 <b>Бонус:</b> Бесплатный билет в баню (1 000 PNC бонусов)
+              🎁 <b>Бонус:</b> Бесплатный билет в баню (1 000 бонусов)
             </div>
           </div>
 
@@ -572,7 +753,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 <span className="text-base">🌟</span>
                 <div>
                   <div className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <span>СТАТУС-3: Партнёр клуба</span>
+                    <span>Партнёр клуба</span>
                     {Boolean(user.status_3) && (
                       <span className="px-1.5 py-0.2 rounded text-[9px] font-black bg-[#D4AF37] text-black">
                         АКТИВЕН
@@ -616,6 +797,9 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   </div>
                 </div>
               </div>
+              <div className="text-right text-[11px] font-bold text-purple-300">
+                {referrals.length}/1000 чел
+              </div>
             </div>
             <div className="mt-1.5 pt-1.5 border-t border-white/5 text-[10px] text-purple-300 font-medium">
               🚀 <b>Сетевой доход:</b> +2% со всех оплат участников 2-го уровня сети!
@@ -624,171 +808,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
         </div>
       </div>
 
-      {/* ======================================================== */}
-      {/* БЛОК 3: РЕФЕРАЛЬНАЯ СИСТЕМА (ТЕПЕРЬ СТРОГО ВЫШЕ ШЕРИНГА) */}
-      {/* ======================================================== */}
-      <div className="p-5 rounded-3xl bg-[#181B20] border border-[#D4AF37]/35 space-y-4 shadow-xl">
-        <div className="flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Gift className="w-5 h-5 text-[#D4AF37]" />
-            <h3 className="text-sm font-bold text-white uppercase tracking-wider">
-              РЕФЕРАЛЬНАЯ СИСТЕМА (+100 БОНУСОВ)
-            </h3>
-          </div>
-          <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-[#D4AF37]/20 text-[#F3E5AB] border border-[#D4AF37]/30">
-            {referrals.length} приглашено
-          </span>
-        </div>
-
-        <p className="text-xs text-neutral-300 leading-relaxed">
-          Приглашайте близких по духу предпринимателей. За каждого зарегистрированного резидента вы получаете <b>+100 бонусов</b>. Наберите 10 человек (1 000 бонусов) — и получите <b>бесплатное посещение бани</b> и <b>СТАТУС-1</b>!
-        </p>
-
-        {/* Telegram Referral Link */}
-        <div className="space-y-1.5">
-          <label className="block text-[11px] font-semibold text-neutral-400">
-            Ваша ссылка для Telegram:
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              value={tgLink}
-              className="w-full bg-black/60 text-xs text-sky-400 px-3 py-2.5 rounded-xl border border-white/10 select-all font-mono"
-            />
-            <button
-              onClick={() => copyToClipboard(tgLink, true)}
-              className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] shrink-0 transition-colors cursor-pointer"
-              title="Скопировать"
-            >
-              {copiedTg ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            </button>
-            <button
-              onClick={handleShareTelegram}
-              className="px-3.5 py-2.5 rounded-xl bg-gradient-to-r from-[#2AABEE] to-[#229ED9] text-white text-xs font-bold flex items-center gap-1 shrink-0 shadow-md hover:opacity-95 cursor-pointer"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>TG</span>
-            </button>
-          </div>
-        </div>
-
-        {/* Web Referral Link */}
-        <div className="space-y-1.5 pt-1">
-          <label className="block text-[11px] font-semibold text-neutral-400">
-            Ваша ссылка для браузера:
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              readOnly
-              value={webLink}
-              className="w-full bg-black/60 text-xs text-neutral-300 px-3 py-2.5 rounded-xl border border-white/10 select-all font-mono"
-            />
-            <button
-              onClick={() => copyToClipboard(webLink, false)}
-              className="p-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] shrink-0 transition-colors cursor-pointer"
-              title="Скопировать"
-            >
-              {copiedWeb ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Task #100: Large Golden ПОДЕЛИТЬСЯ Button */}
-        <div className="pt-2">
-          <button
-            onClick={handleMainShare}
-            className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-[#D4AF37] via-[#F3E5AB] to-[#AA7C11] text-black text-xs font-black uppercase tracking-wider flex items-center justify-center gap-2 shadow-xl shadow-[#D4AF37]/20 hover:opacity-95 active:scale-[0.99] cursor-pointer"
-          >
-            {copiedMainShare ? <Check className="w-4 h-4" /> : <Share2 className="w-4 h-4 fill-current" />}
-            <span>{copiedMainShare ? 'Приглашение скопировано в буфер!' : '🔗 ПОДЕЛИТЬСЯ'}</span>
-          </button>
-        </div>
-
-        {/* List of My Referrals + Broadcast to Referrals button */}
-        <div className="pt-3 border-t border-white/10 space-y-3">
-          <div className="flex items-center justify-between">
-            <h4 className="text-xs font-bold text-neutral-300 uppercase tracking-wider flex items-center gap-1.5">
-              <Users className="w-3.5 h-3.5 text-[#D4AF37]" />
-              Приглашенные вами резиденты ({referrals.length})
-            </h4>
-
-            {referrals.length > 0 && (
-              <button
-                type="button"
-                onClick={() => setShowRefBroadcast(true)}
-                className="px-2.5 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30 text-[11px] font-bold hover:bg-sky-500/30 transition-all cursor-pointer flex items-center gap-1"
-              >
-                <Send className="w-3 h-3" />
-                <span>📢 Рассылка моим</span>
-              </button>
-            )}
-          </div>
-
-          {referrals.length > 0 ? (
-            <div className="space-y-2 max-h-56 overflow-y-auto pr-1">
-              {referrals.map(ref => {
-                const cleanTg = (ref.username || ref.contact || '').replace('@', '').trim();
-                const hasTg = cleanTg && !cleanTg.startsWith('+');
-                const chatUrl = hasTg ? `https://t.me/${cleanTg}` : ref.contact ? `tel:${ref.contact}` : null;
-
-                return (
-                  <div
-                    key={ref.id}
-                    className="flex items-center justify-between p-2.5 rounded-xl bg-black/40 border border-white/5"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      {ref.avatar_url && !ref.avatar_url.includes('unsplash') ? (
-                        <img
-                          src={ref.avatar_url}
-                          alt={ref.full_name}
-                          className="w-8 h-8 rounded-full object-cover border border-[#D4AF37]/30 shrink-0"
-                        />
-                      ) : (
-                        <div className="w-8 h-8 rounded-full bg-gradient-to-tr from-[#14161A] to-[#222630] border border-[#D4AF37]/40 flex items-center justify-center font-bold text-xs text-[#F3E5AB] shrink-0">
-                          {ref.full_name?.trim()?.charAt(0)?.toUpperCase() || 'Р'}
-                        </div>
-                      )}
-                      <div className="min-w-0">
-                        <div className="text-xs font-bold text-white truncate">
-                          {ref.full_name}
-                        </div>
-                        <div className="text-[10px] text-neutral-400 truncate">
-                          {ref.niche || 'Резидент клуба'}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      <span className="text-[10px] text-emerald-400 font-bold">
-                        +100
-                      </span>
-                      {chatUrl && (
-                        <a
-                          href={chatUrl}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="px-2 py-1 rounded-lg bg-sky-500/20 text-sky-300 border border-sky-400/30 text-[10px] font-bold hover:bg-sky-500/30 transition-all"
-                        >
-                          💬 Написать
-                        </a>
-                      )}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          ) : (
-            <div className="p-3.5 rounded-xl bg-black/30 border border-dashed border-white/10 text-center text-xs text-neutral-400">
-              Вы еще никого не пригласили. Отправьте ссылку друзьям и заработайте бесплатную баню!
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* ======================================================== */}
-      {/* БЛОК 4: ШЕРИНГ КОНТАКТОВ (QR-ВИЗИТКА)                   */}
+      {/* БЛОК 3: ШЕРИНГ КОНТАКТОВ (QR-ВИЗИТКА)                   */}
       {/* ======================================================== */}
       <div className="p-5 rounded-3xl bg-[#181B20] border border-white/10 space-y-4 shadow-xl">
         <div className="flex items-center gap-2">
@@ -800,9 +820,9 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
         <div className="flex items-center gap-4 bg-black/50 p-3.5 rounded-2xl border border-white/5">
           <div className="w-24 h-24 bg-white rounded-2xl p-1.5 shrink-0 flex items-center justify-center shadow-md">
-            <img
-              src={`https://api.qrserver.com/v1/create-qr-code/?size=200x200&data=${encodeURIComponent(`https://t.me/${botUsername}?start=card_${user.id}`)}`}
-              alt="QR Code Визитка"
+            <QrCodeView
+              value={`https://t.me/${botUsername || 'Pikniki_Sochi_bot'}?start=card_${user.id}`}
+              size={84}
               className="w-full h-full object-contain"
             />
           </div>
@@ -847,6 +867,13 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
           </button>
         </div>
 
+        {photoNotice && (
+          <div className="p-2.5 rounded-xl bg-sky-950/60 border border-sky-500/40 text-sky-200 text-xs flex items-start gap-2">
+            <Video className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{photoNotice}</span>
+          </div>
+        )}
+
         {myPhotos.length > 0 ? (
           <div className="grid grid-cols-2 gap-3">
             {myPhotos.map(photo => (
@@ -855,14 +882,49 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 className="rounded-2xl overflow-hidden bg-black/40 border border-white/10 flex flex-col justify-between"
               >
                 <div
-                  className="aspect-square relative cursor-pointer"
-                  onClick={() => setFullscreenPhoto(photo.photo_url)}
+                  className="aspect-square relative cursor-pointer bg-black"
+                  onClick={() => {
+                    if (photo.media_type === 'video' && photo.status === 'processing') {
+                      setPhotoNotice('Видео ещё обрабатывается на сервере — загляните через несколько секунд');
+                      return;
+                    }
+                    setFullscreenPhoto(photo.photo_url);
+                    setFullscreenIsVideo(photo.media_type === 'video');
+                  }}
                 >
-                  <img
-                    src={photo.photo_url}
-                    alt={photo.caption || 'Фото'}
-                    className="w-full h-full object-cover"
-                  />
+                  {photo.media_type === 'video' ? (
+                    photo.status === 'processing' ? (
+                      <div className="w-full h-full flex flex-col items-center justify-center gap-2 bg-[#14161A] px-3 text-center">
+                        <div className="w-6 h-6 border-2 border-[#D4AF37] border-t-transparent rounded-full animate-spin" />
+                        <span className="text-[10px] text-neutral-400 leading-tight">Обрабатываем видео…</span>
+                      </div>
+                    ) : (
+                      <>
+                        <video
+                          src={photo.photo_url}
+                          poster={photo.poster_url || undefined}
+                          preload="metadata"
+                          playsInline
+                          muted
+                          className="w-full h-full object-cover"
+                        />
+                        <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                          <div className="w-10 h-10 rounded-full bg-black/60 border border-[#D4AF37]/60 flex items-center justify-center">
+                            <Play className="w-4 h-4 text-[#F3E5AB] fill-[#F3E5AB] translate-x-[1px]" />
+                          </div>
+                        </div>
+                        <span className="absolute bottom-1.5 left-1.5 px-1.5 py-0.5 rounded text-[9px] font-bold bg-black/70 text-[#F3E5AB] border border-[#D4AF37]/40">
+                          🎬 Видео
+                        </span>
+                      </>
+                    )
+                  ) : (
+                    <img
+                      src={photo.photo_url}
+                      alt={photo.caption || 'Фото'}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
                   <div className="absolute top-1.5 left-1.5">
                     {photo.is_public ? (
                       <span className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-black/60 text-emerald-400 border border-emerald-500/30">
@@ -905,6 +967,36 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
             В вашем фотоальбоме пока нет фотографий. Нажмите «Загрузить», чтобы сохранить памятные моменты!
           </div>
         )}
+      </div>
+
+      {/* Кнопка смены аккаунта для веб-версии */}
+      <div className="pt-2 pb-6 text-center">
+        <button
+          type="button"
+          onClick={() => {
+            if (window.confirm('Вы уверены, что хотите выйти из этого аккаунта?')) {
+              localStorage.removeItem('picnics_user');
+              localStorage.removeItem('user_telegram_id');
+              localStorage.removeItem('picnics_user_id');
+              localStorage.removeItem('picnics_username');
+              document.cookie = 'picnics_user_id=; Max-Age=0; path=/';
+              document.cookie = 'picnics_tg_id=; Max-Age=0; path=/';
+              window.location.reload();
+            }
+          }}
+          className="text-xs text-neutral-500 hover:text-red-400 transition-colors inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-white/5 hover:border-red-500/30 cursor-pointer"
+        >
+          <span>Сменить аккаунт / Выйти</span>
+        </button>
+      </div>
+
+      {/* Правовая информация */}
+      <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-1.5 pt-1 text-[11px] text-neutral-500">
+        <a href="/offer.html" className="text-neutral-400 hover:text-[#D4AF37] underline underline-offset-2">
+          Публичная оферта
+        </a>
+        <span className="text-neutral-700">·</span>
+        <span>Шокуров П. А. · ИНН 026505074978</span>
       </div>
 
       {/* МОДАЛЬНОЕ ОКНО: Рассылка моим приглашенным */}
@@ -987,18 +1079,25 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
             <form onSubmit={handleUploadMyPhoto} className="space-y-3">
               <div>
                 <label className="block text-[11px] text-neutral-300 font-semibold mb-1">
-                  Выберите файл:
+                  Фото или видео:
                 </label>
                 <input
                   type="file"
-                  accept="image/*"
+                  accept="image/*,video/*"
                   onChange={handlePhotoSelect}
                   className="w-full text-xs text-neutral-400 file:mr-3 file:py-2 file:px-3 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-[#D4AF37]/20 file:text-[#F3E5AB] hover:file:bg-[#D4AF37]/30"
                   required
                 />
                 {photoBase64 && (
                   <div className="mt-2">
-                    <img src={photoBase64} alt="Preview" className="h-32 rounded-xl object-cover border border-white/10 mx-auto" />
+                    {photoKind === 'video' ? (
+                      <div className="relative mx-auto w-fit">
+                        <video src={photoBase64} controls playsInline preload="metadata" className="max-h-40 rounded-xl border border-[#D4AF37]/40 bg-black" />
+                        <span className="absolute top-1 left-1 px-1.5 py-0.5 rounded text-[9px] font-bold bg-black/75 text-[#F3E5AB] border border-[#D4AF37]/40">🎬 видео</span>
+                      </div>
+                    ) : (
+                      <img src={photoBase64} alt="Preview" className="h-32 rounded-xl object-cover border border-white/10 mx-auto" />
+                    )}
                   </div>
                 )}
               </div>
@@ -1063,11 +1162,21 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
           >
             <X className="w-6 h-6" />
           </button>
-          <img
-            src={fullscreenPhoto}
-            alt="Fullscreen"
-            className="max-h-[85vh] max-w-[95vw] object-contain rounded-xl shadow-2xl"
-          />
+          {fullscreenIsVideo ? (
+            <video
+              src={fullscreenPhoto}
+              controls
+              autoPlay
+              playsInline
+              className="max-h-[85vh] max-w-[95vw] rounded-xl shadow-2xl bg-black"
+            />
+          ) : (
+            <img
+              src={fullscreenPhoto}
+              alt="Fullscreen"
+              className="max-h-[85vh] max-w-[95vw] object-contain rounded-xl shadow-2xl"
+            />
+          )}
         </div>
       )}
 
@@ -1089,7 +1198,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
             <form onSubmit={handleSaveProfile} className="space-y-3">
               <div className="grid grid-cols-2 gap-2">
-                <div>
+                <div ref={firstFieldRef}>
                   <label className="text-[10px] text-neutral-400 block mb-1">
                     Имя <span className="text-[#D4AF37]">*</span>
                   </label>
@@ -1099,15 +1208,15 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                     onChange={e => setEditFirst(e.target.value)}
                     placeholder="Иван"
                     className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
-                      editFirst && !isEditFirstValid
-                        ? 'border-red-500/70 focus:border-red-500'
+                      !isEditFirstValid
+                        ? 'border-red-500/70 focus:border-red-500 ring-1 ring-red-500/30'
                         : 'border-white/10 focus:border-[#D4AF37]'
                     }`}
                   />
                 </div>
                 <div>
                   <label className="text-[10px] text-neutral-400 block mb-1">
-                    Фамилия <span className="text-[#D4AF37]">*</span>
+                    Фамилия
                   </label>
                   <input
                     type="text"
@@ -1115,15 +1224,15 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                     onChange={e => setEditLast(e.target.value)}
                     placeholder="Иванов"
                     className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
-                      editLast && !isEditLastValid
-                        ? 'border-red-500/70 focus:border-red-500'
+                      !isEditLastValid
+                        ? 'border-red-500/70 focus:border-red-500 ring-1 ring-red-500/30'
                         : 'border-white/10 focus:border-[#D4AF37]'
                     }`}
                   />
                 </div>
               </div>
 
-              <div>
+              <div ref={nicheFieldRef}>
                 <label className="text-[10px] text-neutral-400 block mb-1">
                   Сфера деятельности / Ниша <span className="text-[#D4AF37]">*</span>
                   <span className="text-[9px] text-neutral-500 ml-1.5">(от 2 символов, например: IT)</span>
@@ -1134,8 +1243,8 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   onChange={e => setEditNiche(e.target.value)}
                   placeholder="IT / AI / Девелопмент / Инвестиции"
                   className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
-                    editNiche && !isEditNicheValid
-                      ? 'border-red-500/70 focus:border-red-500'
+                    !isEditNicheValid
+                      ? 'border-red-500/70 focus:border-red-500 ring-1 ring-red-500/30'
                       : 'border-white/10 focus:border-[#D4AF37]'
                   }`}
                 />
@@ -1159,7 +1268,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
               <div>
                 <label className="text-[10px] text-neutral-400 block mb-1">
-                  Мой запрос (что ищу) <span className="text-[#D4AF37]">*</span>
+                  Мой запрос (что ищу)
                 </label>
                 <textarea
                   rows={2}
@@ -1167,8 +1276,8 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   onChange={e => setEditRequests(e.target.value)}
                   placeholder="Ищу соинвесторов, партнеров, обмен опытом..."
                   className={`w-full bg-[#181B20] text-xs text-white p-2 rounded-xl border transition-colors resize-none ${
-                    editRequests && !isEditRequestsValid
-                      ? 'border-red-500/70 focus:border-red-500'
+                    !isEditRequestsValid
+                      ? 'border-red-500/70 focus:border-red-500 ring-1 ring-red-500/30'
                       : 'border-white/10 focus:border-[#D4AF37]'
                   }`}
                 />
@@ -1176,7 +1285,7 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
 
               <div>
                 <label className="text-[10px] text-neutral-400 block mb-1">
-                  Чем полезен клубу <span className="text-[#D4AF37]">*</span>
+                  Чем полезен
                 </label>
                 <textarea
                   rows={2}
@@ -1184,14 +1293,14 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   onChange={e => setEditOffers(e.target.value)}
                   placeholder="Опыт в IT, связи с фондами, аудит бизнес-процессов..."
                   className={`w-full bg-[#181B20] text-xs text-white p-2 rounded-xl border transition-colors resize-none ${
-                    editOffers && !isEditOffersValid
-                      ? 'border-red-500/70 focus:border-red-500'
+                    !isEditOffersValid
+                      ? 'border-red-500/70 focus:border-red-500 ring-1 ring-red-500/30'
                       : 'border-white/10 focus:border-[#D4AF37]'
                   }`}
                 />
               </div>
 
-              <div>
+              <div ref={contactFieldRef}>
                 <label className="text-[10px] text-neutral-400 block mb-1">
                   Контакт (Telegram или телефон) <span className="text-[#D4AF37]">*</span>
                 </label>
@@ -1201,8 +1310,8 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                   onChange={e => setEditContact(e.target.value)}
                   placeholder="@username или +7..."
                   className={`w-full bg-[#181B20] text-xs text-white p-2.5 rounded-xl border transition-colors ${
-                    editContact && !isEditContactValid
-                      ? 'border-red-500/70 focus:border-red-500'
+                    !isEditContactValid
+                      ? 'border-red-500/70 focus:border-red-500 ring-1 ring-red-500/30'
                       : 'border-white/10 focus:border-[#D4AF37]'
                   }`}
                 />
@@ -1303,6 +1412,186 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 </div>
               </div>
 
+              {/* Grill readiness toggle */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-neutral-300 flex items-center gap-1.5">
+                    <span>🍢</span>
+                    <span>Могу пожарить шашлык:</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditReadyToGrill(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editReadyToGrill ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditReadyToGrill(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editReadyToGrill ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Hostess readiness toggle */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-neutral-300 flex items-center gap-1.5">
+                    <span>🧺</span>
+                    <span>Могу помочь накрыть стол, Хозяюшка (нарезка, посуда):</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditReadyToHost(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editReadyToHost ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditReadyToHost(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editReadyToHost ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Organizer readiness toggle */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-neutral-300 flex items-center gap-1.5">
+                    <span>📣</span>
+                    <span>Могу быть Администратором встречи:</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditCanOrganize(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editCanOrganize ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditCanOrganize(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editCanOrganize ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Ambassador readiness toggle */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-neutral-300 flex items-center gap-1.5">
+                    <span>🎤</span>
+                    <span>Готовы стать амбассадором:</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditAmbassador(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editAmbassador ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditAmbassador(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editAmbassador ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Networking Readiness Toggle */}
+              <div className="bg-[#181B20]/60 p-2.5 rounded-xl border border-white/5 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-neutral-300 flex items-center gap-1.5">
+                    <span>🤝</span>
+                    <span>Открыты к знакомствам и общению:</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditOpenToNetworking(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editOpenToNetworking ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditOpenToNetworking(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editOpenToNetworking ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              {/* Blogger / Influencer Toggle */}
+              <div className="bg-gradient-to-r from-[#D4AF37]/15 via-black/40 to-black/40 p-2.5 rounded-xl border border-[#D4AF37]/35 space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-medium text-white flex items-center gap-1.5">
+                    <span>🌟</span>
+                    <span>Блогер:</span>
+                  </span>
+                  <div className="flex items-center gap-1 bg-[#121418] p-0.5 rounded-lg border border-white/10">
+                    <button
+                      type="button"
+                      onClick={() => setEditIsBlogger(true)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        editIsBlogger ? 'bg-[#D4AF37] text-black shadow-sm font-black' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      ДА
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setEditIsBlogger(false)}
+                      className={`px-2.5 py-1 rounded text-[10px] font-bold transition-all cursor-pointer ${
+                        !editIsBlogger ? 'bg-white/10 text-white font-bold' : 'text-neutral-400 hover:text-white'
+                      }`}
+                    >
+                      НЕТ
+                    </button>
+                  </div>
+                </div>
+              </div>
+
               <div className="flex gap-2 pt-2">
                 <button
                   type="button"
@@ -1313,12 +1602,8 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
                 </button>
                 <button
                   type="submit"
-                  disabled={saving || !isEditFormValid}
-                  className={`flex-1 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                    isEditFormValid && !saving
-                      ? 'bg-[#D4AF37] text-black hover:opacity-95'
-                      : 'bg-white/5 text-neutral-500 cursor-not-allowed'
-                  }`}
+                  disabled={saving}
+                  className="flex-1 py-2.5 rounded-xl text-xs font-bold transition-all cursor-pointer bg-[#D4AF37] text-black hover:opacity-95 disabled:opacity-60 disabled:cursor-wait"
                 >
                   {saving ? 'Сохраняем...' : 'Сохранить'}
                 </button>
@@ -1326,6 +1611,105 @@ export const ProfileView: React.FC<Props> = ({ user, onUserUpdated }) => {
             </form>
           </div>
         </div>
+      )}
+
+      {/* MODAL: Инструкция по установке PWA на телефон */}
+      {showPwaModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 backdrop-blur-sm p-4 overflow-y-auto">
+          <div className="w-full max-w-md bg-[#121418] border border-sky-500/40 rounded-3xl p-5 shadow-2xl relative my-auto animate-fade-in space-y-4">
+            <div className="flex items-center justify-between border-b border-white/10 pb-3">
+              <div className="flex items-center gap-2">
+                <Smartphone className="w-5 h-5 text-sky-400" />
+                <h3 className="text-sm font-bold text-white uppercase tracking-wider">
+                  Как установить приложение
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowPwaModal(false)}
+                className="text-neutral-400 hover:text-white cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-3.5 text-xs text-neutral-200">
+              {/* iOS Guide */}
+              <div className="p-3.5 rounded-2xl bg-black/50 border border-white/10 space-y-2">
+                <div className="flex items-center gap-2 font-bold text-white text-xs">
+                  <span className="text-base">🍏</span>
+                  <span>Инструкция для iPhone (Safari):</span>
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-neutral-300 text-[11px] leading-relaxed">
+                  <li>Откройте сайт в браузере <b>Safari</b></li>
+                  <li>Нажмите кнопку <b>«Поделиться»</b> (квадрат со стрелкой вверх внизу экрана)</li>
+                  <li>Прокрутите меню вниз и выберите <b>«На экран „Домой“»</b> 📲</li>
+                  <li>В правом верхнем углу нажмите <b>«Добавить»</b></li>
+                </ol>
+              </div>
+
+              {/* Android Guide */}
+              <div className="p-3.5 rounded-2xl bg-black/50 border border-white/10 space-y-2">
+                <div className="flex items-center gap-2 font-bold text-white text-xs">
+                  <span className="text-base">🤖</span>
+                  <span>Инструкция для Android (Chrome):</span>
+                </div>
+                <ol className="list-decimal list-inside space-y-1 text-neutral-300 text-[11px] leading-relaxed">
+                  <li>Откройте сайт в браузере <b>Google Chrome</b></li>
+                  <li>Нажмите на <b>три точки ⋮</b> в правом верхнем углу</li>
+                  <li>Выберите <b>«Установить приложение»</b> или «Добавить на главный экран»</li>
+                  <li>Подтвердите установку</li>
+                </ol>
+              </div>
+
+              {/* Web Link to open outside TG */}
+              <div className="p-3 rounded-2xl bg-[#181B20] border border-[#D4AF37]/30 space-y-2">
+                <span className="text-[11px] font-semibold text-neutral-300 block">
+                  Ссылка на приложение для браузера:
+                </span>
+                <div className="flex items-center gap-2">
+                  <input
+                    type="text"
+                    readOnly
+                    value={window.location.origin}
+                    className="w-full bg-black/60 text-xs text-sky-400 px-3 py-2 rounded-xl border border-white/10 select-all font-mono"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard.writeText(window.location.origin);
+                      setCopiedAppUrl(true);
+                      setTimeout(() => setCopiedAppUrl(false), 2000);
+                    }}
+                    className="px-3 py-2 rounded-xl bg-white/10 hover:bg-white/20 text-[#D4AF37] font-bold text-xs shrink-0 cursor-pointer"
+                  >
+                    {copiedAppUrl ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setShowPwaModal(false)}
+                className="w-full py-3 rounded-xl bg-gradient-to-r from-[#D4AF37] to-[#AA7C11] text-black font-extrabold text-xs uppercase tracking-wider cursor-pointer shadow-lg hover:opacity-95"
+              >
+                Понятно, спасибо!
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* MODAL: выбор канала для шеринга */}
+      {shareSheet && (
+        <ShareSheetModal
+          title={shareSheet.title}
+          text={shareSheet.text}
+          url={shareSheet.url}
+          onClose={() => setShareSheet(null)}
+        />
       )}
     </div>
   );

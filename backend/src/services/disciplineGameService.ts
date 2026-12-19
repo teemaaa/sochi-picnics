@@ -13,7 +13,7 @@ export async function checkUserInDisciplineGame(
   username?: string | null,
   fullName?: string | null,
   firstName?: string | null
-): Promise<boolean> {
+): Promise<boolean | null> {
   const cleanTgId = (telegramId || '').toString().trim();
   const cleanUsername = (username || '').replace(/^@/, '').trim().toLowerCase();
   const cleanFirstName = (firstName || fullName?.split(' ')[0] || '').trim().toLowerCase();
@@ -44,38 +44,53 @@ export async function checkUserInDisciplineGame(
 
   if (conditions.length === 0) return false;
 
-  try {
-    const sql = `SELECT 1 FROM users WHERE (${conditions.join(' OR ')}) LIMIT 1;`;
+  const sql = `SELECT 1 FROM users WHERE (${conditions.join(' OR ')}) LIMIT 1;`;
+  const containerCandidates = ['taskquest-db', 'telegramprofilesync_db_1'];
+  let sawDatabase = false;
 
-    const { stdout } = await execFileAsync('docker', [
-      'exec',
-      'telegramprofilesync_db_1',
-      'psql',
-      '-U',
-      'postgres',
-      '-d',
-      'taskquest',
-      '-t',
-      '-A',
-      '-c',
-      sql
-    ], { timeout: 4000 });
+  for (const container of containerCandidates) {
+    try {
+      const { stdout } = await execFileAsync('docker', [
+        'exec',
+        container,
+        'psql',
+        '-U',
+        'postgres',
+        '-d',
+        'taskquest',
+        '-t',
+        '-A',
+        '-c',
+        sql
+      ], { timeout: 4000 });
 
-    const isInGame = stdout.trim() === '1';
-    return isInGame;
-  } catch (err) {
-    return false;
+      sawDatabase = true;
+      return stdout.trim() === '1';
+    } catch (err) {
+      // Try next container. A missing container must not be treated as "not in game".
+    }
   }
+
+  if (!sawDatabase) {
+    console.warn('Discipline game database is unreachable. Existing in_discipline_game flags are kept.');
+    return null;
+  }
+
+  return false;
 }
 
 /**
  * Synchronize game participation status for a specific user in picnics.db
  */
-export async function syncUserDisciplineGameStatus(userId: number): Promise<boolean> {
+export async function syncUserDisciplineGameStatus(userId: number): Promise<boolean | null> {
   const user = db.prepare('SELECT id, telegram_id, username, full_name, first_name, in_discipline_game FROM users WHERE id = ?').get(userId) as any;
   if (!user) return false;
 
   const inGame = await checkUserInDisciplineGame(user.telegram_id, user.username, user.full_name, user.first_name);
+  if (inGame === null) {
+    return null;
+  }
+
   const inGameInt = inGame ? 1 : 0;
 
   if (user.in_discipline_game !== inGameInt) {
@@ -90,13 +105,23 @@ export async function syncUserDisciplineGameStatus(userId: number): Promise<bool
  */
 export async function syncAllResidentsDisciplineGameStatus(): Promise<void> {
   try {
+    const probe = await checkUserInDisciplineGame('0');
+    if (probe === null) {
+      console.warn('Skip full discipline sync: game database is unreachable, flags stay as they are.');
+      return;
+    }
+
     const residents = db.prepare('SELECT id, telegram_id, username, full_name, first_name FROM users').all() as any[];
     for (const r of residents) {
       try {
         const inGame = await checkUserInDisciplineGame(r.telegram_id, r.username, r.full_name, r.first_name);
+        if (inGame === null) {
+          console.warn(`Stop discipline sync at user ${r.id}: database became unreachable.`);
+          return;
+        }
         db.prepare('UPDATE users SET in_discipline_game = ? WHERE id = ?').run(inGame ? 1 : 0, r.id);
       } catch (e) {
-        console.warn(`Sync error for user ${r.id}:`, e);
+        console.warn(`Sync error for user ${r.id}, flag left unchanged:`, e);
       }
     }
   } catch (err) {

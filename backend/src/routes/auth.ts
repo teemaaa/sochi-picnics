@@ -68,19 +68,36 @@ export function isSelfReferral(targetUser: any, referrer: any): boolean {
   return false;
 }
 
+export function sanitizeContact(raw: string): string {
+  if (!raw) return '';
+  return raw
+    .trim()
+    .replace(/^[@\s]+/, '')
+    .trim();
+}
+
+export function isValidRussianPhone(val: string): boolean {
+  if (!val) return false;
+  const digits = val.replace(/\D/g, '');
+  return digits.length === 11 && (digits.startsWith('7') || digits.startsWith('8'));
+}
+
 export function findUserByContactOrPhone(contactInput: string): any {
   if (!contactInput || !contactInput.trim()) return null;
-  const clean = contactInput.trim().replace(/^@/, '');
+  const clean = sanitizeContact(contactInput);
+  const cleanNoSpaces = clean.replace(/\s+/g, '');
   const normPhone = normalizePhone(contactInput);
 
-  // 1. Direct username or contact match
+  // 1. Direct username or contact match (ignoring leading @, whitespace and case)
   let user = db.prepare(`
     SELECT * FROM users 
-    WHERE LOWER(REPLACE(username, '@', '')) = LOWER(?)
-       OR LOWER(REPLACE(contact, '@', '')) = LOWER(?)
-       OR LOWER(username) = LOWER(?)
-       OR LOWER(contact) = LOWER(?)
-  `).get(clean, clean, clean, clean) as any;
+    WHERE LOWER(TRIM(REPLACE(REPLACE(COALESCE(username, ''), '@', ''), ' ', ''))) = LOWER(?)
+       OR LOWER(TRIM(REPLACE(REPLACE(COALESCE(contact, ''), '@', ''), ' ', ''))) = LOWER(?)
+       OR LOWER(TRIM(COALESCE(username, ''))) = LOWER(?)
+       OR LOWER(TRIM(COALESCE(contact, ''))) = LOWER(?)
+       OR LOWER(TRIM(COALESCE(username, ''))) = LOWER(?)
+       OR LOWER(TRIM(COALESCE(contact, ''))) = LOWER(?)
+  `).get(cleanNoSpaces, cleanNoSpaces, clean, clean, `@${clean}`, `@${clean}`) as any;
 
   if (user) return user;
 
@@ -112,7 +129,7 @@ authRouter.get('/config', (_req, res) => {
   });
 });
 
-async function processReferralLink(userId: number, referrerId?: number | null) {
+async function processReferralLink(userId: number, referrerId?: number | null, source: string = 'ref') {
   if (!referrerId || referrerId === userId) return;
   try {
     const targetUser = db.prepare('SELECT * FROM users WHERE id = ?').get(userId) as any;
@@ -127,8 +144,9 @@ async function processReferralLink(userId: number, referrerId?: number | null) {
       return;
     }
 
+    const cleanSource = ['ref', 'cert', 'raffle'].includes(source) ? source : 'ref';
     // Link user to referrer (bonus will be awarded ONLY when targetUser completes onboarding!)
-    db.prepare('UPDATE users SET referred_by_id = ? WHERE id = ?').run(referrer.id, userId);
+    db.prepare('UPDATE users SET referred_by_id = ?, referral_source = ? WHERE id = ?').run(referrer.id, cleanSource, userId);
   } catch (err) {
     console.warn('Error processing referral link:', err);
   }
@@ -192,7 +210,19 @@ export async function awardReferralBonusOnboarding(userId: number) {
  * Universal Auth: works for both Telegram Mini App (initData) and Web Browser (telegram_id / auth_tg_id / username)
  */
 authRouter.post('/me', (req, res) => {
-  const { initData, telegram_id, auth_tg_id, username: webUsername, referrerId } = req.body;
+  const { initData, telegram_id, auth_tg_id, userId, username: webUsername, referrerId, referralSource } = req.body || {};
+  const headerUserId = req.headers['x-user-id'];
+  const cookieHeader = req.headers.cookie;
+  let cookieUserId: string | null = null;
+  let cookieTgId: string | null = null;
+  if (cookieHeader) {
+    const pairs = cookieHeader.split(';');
+    for (const pair of pairs) {
+      const [k, v] = pair.trim().split('=');
+      if (k === 'picnics_user_id') cookieUserId = decodeURIComponent(v || '');
+      if (k === 'picnics_tg_id') cookieTgId = decodeURIComponent(v || '');
+    }
+  }
 
   let tgUser: any = null;
 
@@ -209,9 +239,9 @@ authRouter.post('/me', (req, res) => {
     }
   }
 
-  // 2. Try explicit query/body params (e.g. from web link or localStorage)
+  // 2. Try explicit query/body params (e.g. from web link, localStorage, or cookies)
   if (!tgUser) {
-    const rawId = auth_tg_id || telegram_id;
+    const rawId = auth_tg_id || telegram_id || userId || headerUserId || cookieTgId || cookieUserId;
     if (rawId) {
       const existing = db.prepare('SELECT * FROM users WHERE telegram_id = ? OR id = ?').get(String(rawId), Number(rawId) || 0) as any;
       if (existing) {
@@ -221,8 +251,28 @@ authRouter.post('/me', (req, res) => {
           existing.role = 'admin';
         }
         if (referrerId && !existing.referred_by_id) {
-          processReferralLink(existing.id, Number(referrerId));
+          processReferralLink(existing.id, Number(referrerId), referralSource);
         }
+
+        // Check game participation in background
+        syncUserDisciplineGameStatus(existing.id).then(inGame => {
+          existing.in_discipline_game = inGame ? 1 : 0;
+        }).catch(() => {});
+
+        // Update partner statuses
+        try {
+          const partnerStats = updateUserStatuses(existing.id);
+          existing.status_1 = partnerStats.status_1 ? 1 : 0;
+          existing.status_2 = partnerStats.status_2 ? 1 : 0;
+          existing.status_3 = partnerStats.status_3 ? 1 : 0;
+          existing.status_network_master = partnerStats.status_network_master ? 1 : 0;
+        } catch {}
+
+        res.setHeader('Set-Cookie', [
+          `picnics_user_id=${existing.id}; Path=/; Max-Age=31536000; SameSite=Lax`,
+          `picnics_tg_id=${existing.telegram_id || ''}; Path=/; Max-Age=31536000; SameSite=Lax`
+        ]);
+
         return res.json({
           user: existing,
           botUsername: getBotUsername(),
@@ -231,8 +281,9 @@ authRouter.post('/me', (req, res) => {
       }
     }
 
-    if (webUsername) {
-      const existing = findUserByContactOrPhone(webUsername);
+    const effectiveUsername = webUsername || (req.headers['x-username'] as string);
+    if (effectiveUsername) {
+      const existing = findUserByContactOrPhone(effectiveUsername);
       if (existing) {
         const isAdmin = checkIsAdmin(existing.telegram_id, existing.username);
         if (isAdmin && existing.role !== 'admin') {
@@ -240,8 +291,26 @@ authRouter.post('/me', (req, res) => {
           existing.role = 'admin';
         }
         if (referrerId && !existing.referred_by_id) {
-          processReferralLink(existing.id, Number(referrerId));
+          processReferralLink(existing.id, Number(referrerId), referralSource);
         }
+
+        syncUserDisciplineGameStatus(existing.id).then(inGame => {
+          existing.in_discipline_game = inGame ? 1 : 0;
+        }).catch(() => {});
+
+        try {
+          const partnerStats = updateUserStatuses(existing.id);
+          existing.status_1 = partnerStats.status_1 ? 1 : 0;
+          existing.status_2 = partnerStats.status_2 ? 1 : 0;
+          existing.status_3 = partnerStats.status_3 ? 1 : 0;
+          existing.status_network_master = partnerStats.status_network_master ? 1 : 0;
+        } catch {}
+
+        res.setHeader('Set-Cookie', [
+          `picnics_user_id=${existing.id}; Path=/; Max-Age=31536000; SameSite=Lax`,
+          `picnics_tg_id=${existing.telegram_id || ''}; Path=/; Max-Age=31536000; SameSite=Lax`
+        ]);
+
         return res.json({
           user: existing,
           botUsername: getBotUsername(),
@@ -304,7 +373,7 @@ authRouter.post('/me', (req, res) => {
 
       user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
       if (referrerId) {
-        processReferralLink(user.id, Number(referrerId));
+        processReferralLink(user.id, Number(referrerId), referralSource);
       }
     } else {
       // Update role if changed to admin
@@ -321,7 +390,7 @@ authRouter.post('/me', (req, res) => {
         user.username = username;
       }
       if (referrerId && !user.referred_by_id) {
-        processReferralLink(user.id, Number(referrerId));
+        processReferralLink(user.id, Number(referrerId), referralSource);
       }
     }
 
@@ -379,19 +448,21 @@ authRouter.post('/me', (req, res) => {
  * Quick Web Login by Telegram username or Phone (#104)
  */
 authRouter.post('/web-login', (req, res) => {
-  const { contact, referrerId } = req.body;
+  const { contact, referrerId, referralSource } = req.body;
   if (!contact || typeof contact !== 'string' || !contact.trim()) {
-    return res.status(400).json({ error: 'Укажите ваш Telegram @username или телефон' });
+    return res.status(400).json({ error: 'Укажите ваш Telegram @username или номер телефона' });
   }
 
-  const cleanContact = contact.trim().replace(/^@/, '');
-  const normPhone = normalizePhone(contact);
-  const isAdmin = checkIsAdmin(null, cleanContact);
+  const raw = contact.trim();
+  const cleanContact = sanitizeContact(raw);
+  const normPhone = normalizePhone(raw);
+  const isPhoneCandidate = /^\+?[0-9\s\-\(\)]{7,20}$/.test(raw) && normPhone.length >= 7;
 
   // Search existing user by phone or username (#104)
-  let user = findUserByContactOrPhone(contact);
+  let user = findUserByContactOrPhone(raw);
 
   if (user) {
+    const isAdmin = checkIsAdmin(user.telegram_id, user.username || cleanContact);
     if (isAdmin && user.role !== 'admin') {
       db.prepare("UPDATE users SET role = 'admin' WHERE id = ?").run(user.id);
       user.role = 'admin';
@@ -401,9 +472,24 @@ authRouter.post('/web-login', (req, res) => {
       user.phone = normPhone;
     }
   } else {
-    // Generate web guest user
+    // If not found:
+    // If user provided a username or non-phone handle, do NOT create phantom account.
+    // They must use the bot to initialize account first, or enter the correct registered username/phone.
+    if (!isPhoneCandidate) {
+      return res.status(404).json({
+        error: `Пользователь @${cleanContact} не найден в клубе. Проверьте правильность написания или сначала запустите бот в Telegram.`
+      });
+    }
+
+    // If valid Russian phone number, register new web guest
+    if (!isValidRussianPhone(normPhone)) {
+      return res.status(400).json({
+        error: 'Пожалуйста, укажите корректный российский номер телефона (+7 или 8, 11 цифр)'
+      });
+    }
+
     const pseudoTgId = `web_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
-    const isPhone = normPhone && normPhone.length >= 10;
+    const isAdmin = checkIsAdmin(null, cleanContact);
     const insert = db.prepare(`
       INSERT INTO users (
         telegram_id, username, full_name, contact, phone,
@@ -411,18 +497,23 @@ authRouter.post('/web-login', (req, res) => {
       ) VALUES (?, ?, ?, ?, ?, 0, 0, ?, 0)
     `).run(
       pseudoTgId,
-      isPhone ? null : cleanContact,
-      cleanContact,
-      isPhone ? contact.trim() : `@${cleanContact}`,
-      isPhone ? normPhone : null,
+      null,
+      'Гость Клуба',
+      raw,
+      normPhone,
       isAdmin ? 'admin' : 'user'
     );
     user = db.prepare('SELECT * FROM users WHERE id = ?').get(insert.lastInsertRowid) as any;
   }
 
   if (referrerId && !user.referred_by_id) {
-    processReferralLink(user.id, Number(referrerId));
+    processReferralLink(user.id, Number(referrerId), referralSource);
   }
+
+  res.setHeader('Set-Cookie', [
+    `picnics_user_id=${user.id}; Path=/; Max-Age=31536000; SameSite=Lax`,
+    `picnics_tg_id=${user.telegram_id || ''}; Path=/; Max-Age=31536000; SameSite=Lax`
+  ]);
 
   return res.json({
     user,

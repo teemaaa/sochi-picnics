@@ -5,4 +5,15 @@ dist/
 .env
 backend/.env
 picnics.db*
+*.db
 *.log
+*.mp4
+videos/
+*.tar.gz
+.qoder-input-files/
+.qoder-input-images/
+backend/uploads/
+screenshots-reference/Backup/
+qr/
+!server-snapshot/
+!server-snapshot/**

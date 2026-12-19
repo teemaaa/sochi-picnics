@@ -1,8 +1,12 @@
 import { Router } from 'express';
 import crypto from 'crypto';
+import fs from 'fs';
+import path from 'path';
 import { db } from '../db/database.js';
 import { getBotInstance, sendRaffleWinnerNotification } from '../services/botService.js';
-import { approveBookingAndProcessBonuses, updateUserStatuses } from '../services/bonusService.js';
+import { approveBookingAndProcessBonuses, updateUserStatuses, setSecondGuest } from '../services/bonusService.js';
+import { decodeDataUrl } from '../utils/decodeDataUrl.js';
+import { createBroadcastSchedule, mskWallToUtcIso, resolveAudienceTgIds } from '../services/broadcastScheduler.js';
 
 export const adminRouter = Router();
 
@@ -37,13 +41,39 @@ function requireAdmin(req: any, res: any, next: any) {
 
 adminRouter.use(requireAdmin);
 
+// Human-readable audience titles for broadcast archive/schedules
+const AUDIENCE_TITLES: Record<string, string> = {
+  all: 'Все участники с анкетой',
+  all_raw: 'Все в боте',
+  no_onboarding: 'Только без анкеты',
+  attended: 'Посетившие пикники',
+  not_attended: 'Еще не посещали',
+  date: 'Участники даты',
+  folder: 'Участники CRM папки',
+  drivers: 'Водители на авто',
+  podcast: 'Готовые к подкасту',
+  ambassadors: 'Амбассадоры',
+  ingame: 'Участники игры «Марафон»'
+};
+
+function resolveAudienceTitle(audience: string, opts: { folderId?: number | string | null; audienceTitle?: string | null } = {}): string {
+  let base = AUDIENCE_TITLES[audience] || 'Выбранная аудитория';
+  if (audience === 'folder' && opts.folderId) {
+    const f = db.prepare('SELECT name FROM folders WHERE id = ?').get(Number(opts.folderId)) as any;
+    if (f?.name) base = `CRM-папка «${f.name}»`;
+  }
+  // Ignore raw audience keys sent by clients (e.g. "folder") — they are not human titles
+  const given = opts.audienceTitle && opts.audienceTitle !== audience ? opts.audienceTitle : null;
+  return given || base;
+}
+
 /**
  * 1. Get All Bookings for Review (Pending & Confirmed)
  */
 adminRouter.get('/bookings', (_req, res) => {
   const bookings = db.prepare(`
     SELECT b.id, b.event_id, b.user_id, b.payment_method, b.receipt_url, b.status, b.created_at,
-           b.ticket_count, b.amount_rub, b.second_guest_name, b.rejection_reason,
+           b.ticket_count, b.amount_rub, b.second_guest_name, b.second_guest_user_id, b.rejection_reason,
            COALESCE(u.full_name, 'Пользователь #' || b.user_id) as user_name,
            COALESCE(u.contact, '@' || COALESCE(u.username, 'user')) as user_contact,
            u.username as user_username, u.avatar_url,
@@ -64,13 +94,55 @@ adminRouter.get('/bookings', (_req, res) => {
  */
 adminRouter.post('/bookings/:id/approve', async (req, res) => {
   const bookingId = Number(req.params.id);
+  const secondGuestUserId = Number(req.body?.secondGuestUserId);
+
   try {
+    // Admin can say who the second ticket is for while approving the payment
+    if (secondGuestUserId) {
+      const current = db.prepare('SELECT second_guest_user_id FROM bookings WHERE id = ?').get(bookingId) as any;
+      if (current && !current.second_guest_user_id) {
+        const attached = await setSecondGuest(bookingId, secondGuestUserId) as any;
+        if (attached?.error) {
+          return res.status(400).json({ error: attached.error });
+        }
+      }
+    }
+
     await approveBookingAndProcessBonuses(bookingId);
     return res.json({ success: true, message: 'Оплата успешно подтверждена' });
   } catch (err: any) {
     console.error('Approve error in admin:', err);
     return res.status(400).json({ error: err?.message || 'Ошибка подтверждения оплаты' });
   }
+});
+
+/**
+ * 2b. Исправить количество билетов в брони (оплату не закрываем).
+ * Сумма пересчитывается по цене события; для бонусной/розыгрышной брони остаётся 0.
+ */
+adminRouter.post('/bookings/:id/tickets', (req, res) => {
+  const bookingId = Number(req.params.id);
+  const ticketCount = Number(req.body?.ticketCount);
+
+  if (!Number.isInteger(ticketCount) || ticketCount < 1) {
+    return res.status(400).json({ error: 'Количество билетов должно быть не меньше 1' });
+  }
+
+  const booking = db.prepare(`
+    SELECT b.*, COALESCE(e.price_rub, 990) as price_rub
+    FROM bookings b
+    LEFT JOIN events e ON e.id = b.event_id
+    WHERE b.id = ?
+  `).get(bookingId) as any;
+  if (!booking) return res.status(404).json({ error: 'Бронь не найдена' });
+
+  const oldAmount = Number(booking.amount_rub) || 0;
+  const amountRub = oldAmount > 0 ? ticketCount * (Number(booking.price_rub) || 990) : 0;
+
+  db.prepare('UPDATE bookings SET ticket_count = ?, amount_rub = ? WHERE id = ?')
+    .run(ticketCount, amountRub, bookingId);
+
+  return res.json({ success: true, ticket_count: ticketCount, amount_rub: amountRub });
 });
 
 /**
@@ -107,6 +179,147 @@ adminRouter.post('/bookings/:id/reject', async (req, res) => {
   }
 
   return res.json({ success: true, message: 'Заявка отклонена' });
+});
+
+/**
+ * 3b. Special offer packs — «10 проходок за 3 000 ₽» (при подтверждении: 11 000 бонусов)
+ */
+adminRouter.get('/packs', (_req, res) => {
+  const packs = db.prepare(`
+    SELECT p.*,
+           COALESCE(u.full_name, 'Пользователь #' || p.user_id) as user_name,
+           COALESCE(u.contact, '@' || COALESCE(u.username, 'user')) as user_contact,
+           u.telegram_id, u.avatar_url, u.username, u.niche,
+           COALESCE(u.pnc_balance, 0) as user_pnc_balance,
+           COALESCE(u.bonus_balance, 0) as user_bonus_balance
+    FROM pack_purchases p
+    LEFT JOIN users u ON u.id = p.user_id
+    ORDER BY CASE WHEN p.status IN ('pending_verification', 'pending') THEN 0 ELSE 1 END,
+             datetime(p.created_at) DESC
+    LIMIT 100
+  `).all();
+  return res.json({ packs });
+});
+
+adminRouter.post('/packs/:id/approve', async (req, res) => {
+  const packId = Number(req.params.id);
+  const pack = db.prepare('SELECT * FROM pack_purchases WHERE id = ?').get(packId) as any;
+  if (!pack) {
+    return res.status(404).json({ error: 'Заявка по пакету не найдена' });
+  }
+  if (pack.status === 'confirmed') {
+    return res.json({ success: true, message: 'Пакет уже подтверждён ранее', already: true });
+  }
+
+  const bonuses = Number(pack.bonuses_awarded) || 11000;
+
+  db.prepare(`
+    UPDATE users 
+    SET bonus_balance = bonus_balance + ?, pnc_balance = pnc_balance + ?
+    WHERE id = ?
+  `).run(bonuses, bonuses, pack.user_id);
+
+  db.prepare(`
+    INSERT INTO bonus_transactions (user_id, amount, reason, type)
+    VALUES (?, ?, ?, 'pack_purchase')
+  `).run(
+    pack.user_id,
+    bonuses,
+    `Спецпредложение: пакет ${pack.passes_count} проходок за ${pack.amount_rub} ₽ (+1 проходка в подарок)`
+  );
+
+  db.prepare(`
+    UPDATE pack_purchases 
+    SET status = 'confirmed', confirmed_at = CURRENT_TIMESTAMP, rejection_reason = NULL
+    WHERE id = ?
+  `).run(packId);
+
+  const bot = getBotInstance();
+  const buyer = db.prepare('SELECT id, telegram_id, full_name, referred_by_id FROM users WHERE id = ?').get(pack.user_id) as any;
+  if (bot && buyer?.telegram_id && !String(buyer.telegram_id).startsWith('web_')) {
+    try {
+      await bot.api.sendMessage(
+        buyer.telegram_id,
+        `🔥 <b>Спецпредложение подтверждено!</b>\n\n` +
+        `Пакет «${pack.passes_count} проходок за ${Number(pack.amount_rub).toLocaleString('ru-RU')} ₽» активирован.\n` +
+        `🎁 Начислено <b>${bonuses.toLocaleString('ru-RU')} бонусов</b> — этого хватает на ${Math.floor(bonuses / 1000)} посещений.\n\n` +
+        `Бонусами можно оплатить и проходку другому участнику: при записи выберите «${pack.passes_count > 1 ? 'количество билетов' : 'второго участника'}».\n` +
+        `До встречи на пикниках!`,
+        { parse_mode: 'HTML' }
+      );
+    } catch (err) {
+      console.warn('Could not notify buyer about pack approval:', err);
+    }
+  }
+
+  // Начисление +1 000 бонусов пригласившему за покупку сертификата другом
+  // (в сумме со 100 бонусами за регистрацию получается 1 100 бонусов)
+  if (buyer?.referred_by_id && buyer.referred_by_id !== buyer.id) {
+    try {
+      const existingPackBonus = db.prepare(`
+        SELECT id FROM bonus_transactions
+        WHERE user_id = ? AND type = 'referral_pack' AND reason LIKE ?
+      `).get(buyer.referred_by_id, `%ID: ${buyer.id}%`) as any;
+
+      if (!existingPackBonus) {
+        db.prepare(`
+          UPDATE users
+          SET bonus_balance = bonus_balance + 1000, pnc_balance = pnc_balance + 1000
+          WHERE id = ?
+        `).run(buyer.referred_by_id);
+
+        db.prepare(`
+          INSERT INTO bonus_transactions (user_id, amount, reason, type)
+          VALUES (?, 1000, ?, 'referral_pack')
+        `).run(
+          buyer.referred_by_id,
+          `Бонус +1 000 PNC за покупку сертификата другом ${buyer.full_name || 'Резидент'} (ID: ${buyer.id})`
+        );
+
+        const inviter = db.prepare('SELECT telegram_id, bonus_balance FROM users WHERE id = ?').get(buyer.referred_by_id) as any;
+        if (bot && inviter?.telegram_id && !String(inviter.telegram_id).startsWith('web_')) {
+          await bot.api.sendMessage(
+            inviter.telegram_id,
+            `🎁 <b>Ваш приглашённый друг купил сертификат!</b>\n\n` +
+            `👤 <b>${buyer.full_name || 'Резидент'}</b> приобрёл пакет «11 посещений за 3 000 ₽».\n` +
+            `💰 Вам начислено <b>+1 000 бонусов</b> (итого 1 100 за друга вместе с регистрацией).\n` +
+            `💎 Ваш баланс: <b>${inviter.bonus_balance} PNC</b>`,
+            { parse_mode: 'HTML' }
+          ).catch(() => {});
+        }
+      }
+    } catch (err) {
+      console.warn('Could not award referral pack bonus:', err);
+    }
+  }
+
+  return res.json({ success: true, message: `Пакет подтверждён, начислено ${bonuses.toLocaleString('ru-RU')} бонусов` });
+});
+
+adminRouter.post('/packs/:id/reject', async (req, res) => {
+  const packId = Number(req.params.id);
+  const cleanReason = String(req.body?.reason || '').trim() || 'Чек по пакету не прошёл проверку';
+
+  const pack = db.prepare('SELECT * FROM pack_purchases WHERE id = ?').get(packId) as any;
+  if (pack) {
+    db.prepare("UPDATE pack_purchases SET status = 'rejected', rejection_reason = ? WHERE id = ?")
+      .run(cleanReason, packId);
+
+    const bot = getBotInstance();
+    const buyer = db.prepare('SELECT telegram_id FROM users WHERE id = ?').get(pack.user_id) as any;
+    if (bot && buyer?.telegram_id && !String(buyer.telegram_id).startsWith('web_')) {
+      try {
+        await bot.api.sendMessage(
+          buyer.telegram_id,
+          `❌ <b>Чек по спецпредложению отклонён.</b>\n\n<b>Причина:</b> ${cleanReason}\n\n` +
+          `Прикрепите чек ещё раз или свяжитесь с организатором @Olegkabakov.`,
+          { parse_mode: 'HTML' }
+        );
+      } catch {}
+    }
+  }
+
+  return res.json({ success: true, message: 'Заявка по пакету отклонена' });
 });
 
 /**
@@ -174,6 +387,89 @@ adminRouter.delete('/events/:id', (req, res) => {
   const eventId = Number(req.params.id);
   db.prepare('UPDATE events SET is_archived = 1 WHERE id = ?').run(eventId);
   return res.json({ success: true, message: 'Пикник архивирован' });
+});
+
+/**
+ * 4b. Afisha & News — ручное управление разделами афиши из админки
+ */
+adminRouter.get('/afisha-posts', (req, res) => {
+  const kind = req.query.kind ? String(req.query.kind) : null;
+  const posts = kind
+    ? db.prepare(`
+        SELECT * FROM afisha_posts WHERE COALESCE(kind,'event') = ?
+        ORDER BY datetime(created_at) DESC LIMIT 100
+      `).all(kind)
+    : db.prepare(`
+        SELECT * FROM afisha_posts ORDER BY datetime(created_at) DESC LIMIT 100
+      `).all();
+  return res.json({ posts });
+});
+
+adminRouter.post('/afisha-posts', (req, res) => {
+  const {
+    title, content, event_date, price, location, photo_url, telegram_link,
+    kind = 'event'
+  } = req.body;
+
+  const cleanTitle = String(title || '').trim();
+  const cleanContent = String(content || '').trim();
+  if (!cleanTitle && !cleanContent) {
+    return res.status(400).json({ error: 'Нужно заполнить заголовок или текст' });
+  }
+  if (!['event', 'news'].includes(String(kind))) {
+    return res.status(400).json({ error: 'Неизвестный раздел' });
+  }
+
+  const ins = db.prepare(`
+    INSERT INTO afisha_posts (title, content, event_date, price, location, photo_url, telegram_link, kind, author_name)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Клуб Пикники Сочи')
+  `).run(
+    cleanTitle, cleanContent,
+    String(event_date || '').trim() || null,
+    String(price || '').trim() || null,
+    String(location || '').trim() || null,
+    String(photo_url || '').trim() || null,
+    String(telegram_link || '').trim() || null,
+    String(kind)
+  );
+
+  return res.json({ success: true, id: Number(ins.lastInsertRowid), message: 'Опубликовано' });
+});
+
+adminRouter.put('/afisha-posts/:id', (req, res) => {
+  const postId = Number(req.params.id);
+  const { title, content, event_date, price, location, photo_url, telegram_link, kind } = req.body;
+
+  db.prepare(`
+    UPDATE afisha_posts
+    SET title = COALESCE(?, title),
+        content = COALESCE(?, content),
+        event_date = COALESCE(?, event_date),
+        price = COALESCE(?, price),
+        location = COALESCE(?, location),
+        photo_url = COALESCE(?, photo_url),
+        telegram_link = COALESCE(?, telegram_link),
+        kind = COALESCE(?, kind)
+    WHERE id = ?
+  `).run(
+    title !== undefined ? String(title).trim() : null,
+    content !== undefined ? String(content).trim() : null,
+    event_date !== undefined ? String(event_date).trim() || null : null,
+    price !== undefined ? String(price).trim() || null : null,
+    location !== undefined ? String(location).trim() || null : null,
+    photo_url !== undefined ? String(photo_url).trim() || null : null,
+    telegram_link !== undefined ? String(telegram_link).trim() || null : null,
+    kind !== undefined ? String(kind) : null,
+    postId
+  );
+
+  return res.json({ success: true, message: 'Изменения сохранены' });
+});
+
+adminRouter.delete('/afisha-posts/:id', (req, res) => {
+  const postId = Number(req.params.id);
+  db.prepare('DELETE FROM afisha_posts WHERE id = ?').run(postId);
+  return res.json({ success: true, message: 'Запись удалена' });
 });
 
 /**
@@ -260,14 +556,30 @@ adminRouter.post('/events/:id/raffle', async (req, res) => {
 adminRouter.get('/users', (_req, res) => {
   const users = db.prepare(`
     SELECT id, telegram_id, username, first_name, last_name, full_name, niche, contact,
-           has_car, car_status, car_details, in_discipline_game, ready_for_podcast,
+           has_car, car_status, car_details, in_discipline_game, ready_for_podcast, ready_to_grill, ready_to_host, can_organize, ready_to_ambassador, is_blogger,
            bonus_balance, pnc_balance, status_1, status_2, status_3, status_network_master,
            attendance_streak, total_attended_baths, has_paid_visit, role,
            onboarding_completed, requests, offers, created_at
     FROM users 
     ORDER BY CASE WHEN role = 'admin' THEN 1 WHEN role = 'moderator' THEN 2 ELSE 3 END, id ASC
   `).all();
-  return res.json({ users });
+  return res.json({
+    users: (users as any[]).map(u => ({
+      ...u,
+      is_blogger: Boolean(u.is_blogger),
+      in_discipline_game: Boolean(u.in_discipline_game),
+      has_car: Boolean(u.has_car),
+      ready_for_podcast: Boolean(u.ready_for_podcast),
+      ready_to_grill: Boolean(u.ready_to_grill),
+      ready_to_host: Boolean(u.ready_to_host),
+      can_organize: Boolean(u.can_organize),
+      ready_to_ambassador: Boolean(u.ready_to_ambassador),
+      status_1: Boolean(u.status_1),
+      status_2: Boolean(u.status_2),
+      status_3: Boolean(u.status_3),
+      status_network_master: Boolean(u.status_network_master)
+    }))
+  });
 });
 
 adminRouter.post('/users/:id/role', (req, res) => {
@@ -285,16 +597,30 @@ adminRouter.post('/users/:id/role', (req, res) => {
 
 adminRouter.post('/users/:id/adjust-bonus', (req, res) => {
   const userId = Number(req.params.id);
-  const { amount, reason } = req.body;
+  const { amount, exactAmount, reason } = req.body;
+
+  const current = db.prepare('SELECT id, bonus_balance, pnc_balance FROM users WHERE id = ?').get(userId) as any;
+  if (!current) return res.status(404).json({ error: 'Участник не найден' });
+
+  let delta = 0;
+  let newBalance = current.bonus_balance || 0;
+
+  if (exactAmount !== undefined && exactAmount !== null) {
+    newBalance = Math.max(0, Number(exactAmount));
+    delta = newBalance - (current.bonus_balance || 0);
+  } else {
+    delta = Number(amount || 0);
+    newBalance = Math.max(0, (current.bonus_balance || 0) + delta);
+  }
 
   db.prepare(`
-    UPDATE users SET bonus_balance = bonus_balance + ?, pnc_balance = pnc_balance + ? WHERE id = ?
-  `).run(Number(amount), Number(amount), userId);
+    UPDATE users SET bonus_balance = ?, pnc_balance = ? WHERE id = ?
+  `).run(newBalance, newBalance, userId);
 
   db.prepare(`
     INSERT INTO bonus_transactions (user_id, amount, reason, type)
     VALUES (?, ?, ?, 'admin_adjustment')
-  `).run(userId, Number(amount), reason || 'Корректировка администратором');
+  `).run(userId, delta, reason || 'Корректировка администратором');
 
   const user = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
   return res.json({ success: true, user });
@@ -344,34 +670,61 @@ adminRouter.post('/sync-discipline-game', async (_req, res) => {
  * 7. Referral Analytics & Tracking Stats
  */
 adminRouter.get('/referrals-stats', (_req, res) => {
-  const totalInvites = (db.prepare('SELECT count(*) as count FROM users WHERE referred_by_id IS NOT NULL').get() as any)?.count || 0;
+  // Only count invited users who actually completed onboarding with requests & offers
+  const totalInvites = (db.prepare(`
+    SELECT count(*) as count 
+    FROM users 
+    WHERE referred_by_id IS NOT NULL 
+      AND onboarding_completed = 1 
+      AND TRIM(COALESCE(requests, '')) != '' 
+      AND TRIM(COALESCE(offers, '')) != ''
+  `).get() as any)?.count || 0;
 
   const payingReferrals = (db.prepare(`
     SELECT count(DISTINCT u.id) as count 
     FROM users u
     JOIN bookings b ON b.user_id = u.id
-    WHERE u.referred_by_id IS NOT NULL AND b.status = 'confirmed' AND b.payment_method != 'raffle_winner'
+    WHERE u.referred_by_id IS NOT NULL 
+      AND u.onboarding_completed = 1
+      AND b.status = 'confirmed' 
+      AND b.payment_method != 'raffle_winner'
   `).get() as any)?.count || 0;
 
-  // Inviters list with invite counts
+  // Inviters list with invite counts (strictly only verified completed invitees)
   const inviters = db.prepare(`
     SELECT u.id, u.full_name, u.username, u.avatar_url, u.bonus_balance, u.contact,
+           u.niche, u.requests, u.offers, u.status_1, u.status_2, u.status_3,
+           u.in_discipline_game, u.ready_for_podcast, u.has_car, u.car_status, u.car_details,
            COUNT(ref.id) as invitees_count
     FROM users u
-    JOIN users ref ON ref.referred_by_id = u.id
+    JOIN users ref ON ref.referred_by_id = u.id 
+      AND ref.onboarding_completed = 1 
+      AND TRIM(COALESCE(ref.requests, '')) != '' 
+      AND TRIM(COALESCE(ref.offers, '')) != ''
     GROUP BY u.id
     ORDER BY invitees_count DESC, u.bonus_balance DESC
   `).all() as any[];
 
-  // Attach detailed invitees to each inviter
+  // Attach detailed invitees to each inviter (strictly only verified residents)
   for (const inviter of inviters) {
     const invitees = db.prepare(`
       SELECT r.id, r.full_name, r.username, r.avatar_url, r.created_at, r.onboarding_completed, r.has_paid_visit,
+             r.niche, r.requests, r.offers, r.contact, r.status_1, r.status_2, r.status_3,
+             r.in_discipline_game, r.ready_for_podcast, r.has_car, r.car_status, r.car_details,
              (SELECT count(*) FROM bookings WHERE user_id = r.id AND status = 'confirmed' AND payment_method != 'raffle_winner') as confirmed_bookings_count
       FROM users r
-      WHERE r.referred_by_id = ?
+      WHERE r.referred_by_id = ? 
+        AND r.onboarding_completed = 1 
+        AND TRIM(COALESCE(r.requests, '')) != '' 
+        AND TRIM(COALESCE(r.offers, '')) != ''
       ORDER BY r.created_at DESC
     `).all(inviter.id) as any[];
+
+    const paidInviteesCount = invitees.filter(i => i.has_paid_visit === 1 || i.confirmed_bookings_count > 0).length;
+    inviter.paid_invitees_count = paidInviteesCount;
+    inviter.conversion_rate = inviter.invitees_count > 0 
+      ? Number(((paidInviteesCount / inviter.invitees_count) * 100).toFixed(1)) 
+      : 0;
 
     inviter.invitees = invitees.map(i => ({
       ...i,
@@ -379,11 +732,219 @@ adminRouter.get('/referrals-stats', (_req, res) => {
     }));
   }
 
+  const overallConversionRate = totalInvites > 0 
+    ? Number(((payingReferrals / totalInvites) * 100).toFixed(1)) 
+    : 0;
+
   return res.json({
     total_invites: totalInvites,
     paying_referrals: payingReferrals,
+    conversion_rate: overallConversionRate,
     inviters
   });
+});
+
+/**
+ * 7b. Daily Revenue Dynamics & Manual Accounting
+ */
+adminRouter.get('/finances/daily', (req, res) => {
+  try {
+    const from = req.query.from ? String(req.query.from) : '';
+    const to = req.query.to ? String(req.query.to) : '';
+    const rangeParams: any[] = [];
+    if (from) rangeParams.push(from);
+    if (to) rangeParams.push(to);
+    const autoRange = `${from ? 'AND DATE(created_at) >= ?' : ''} ${to ? 'AND DATE(created_at) <= ?' : ''}`;
+    const manualRange = `${from ? 'AND date >= ?' : ''} ${to ? 'AND date <= ?' : ''}`;
+
+    // 1. Automated confirmed bookings grouped by day
+    const autoDaily = db.prepare(`
+      SELECT 
+        DATE(created_at) as date,
+        COUNT(id) as bookings_count,
+        SUM(COALESCE(ticket_count, 1)) as tickets_count,
+        SUM(COALESCE(amount_rub, COALESCE(ticket_count, 1) * 990)) as amount_rub
+      FROM bookings 
+      WHERE status = 'confirmed' 
+        AND payment_method NOT IN ('bonus_1000', 'raffle_winner')
+        ${autoRange}
+      GROUP BY DATE(created_at)
+      ORDER BY date DESC
+    `).all(...rangeParams) as any[];
+
+    // 2. Manual income & expense entries
+    const manualEntries = db.prepare(`
+      SELECT id, date, tickets_count, amount_rub, payment_method, description, created_at,
+             COALESCE(kind, 'income') as kind, category
+      FROM manual_finances
+      WHERE 1=1 ${manualRange}
+      ORDER BY date DESC, id DESC
+    `).all(...rangeParams) as any[];
+
+    const blankDay = (date: string) => ({
+      date,
+      auto_bookings_count: 0,
+      auto_tickets_count: 0,
+      auto_amount_rub: 0,
+      manual_tickets_count: 0,
+      manual_amount_rub: 0,
+      expense_amount_rub: 0,
+      income_amount_rub: 0,
+      total_tickets: 0,
+      total_amount_rub: 0,
+      profit_rub: 0,
+      manual_entries: [] as any[],
+      expense_entries: [] as any[]
+    });
+
+    const dailyMap = new Map<string, any>();
+    for (const a of autoDaily) {
+      if (!a.date) continue;
+      const day = blankDay(a.date);
+      day.auto_bookings_count = Number(a.bookings_count) || 0;
+      day.auto_tickets_count = Number(a.tickets_count) || 0;
+      day.auto_amount_rub = Number(a.amount_rub) || 0;
+      day.income_amount_rub = day.auto_amount_rub;
+      day.total_tickets = day.auto_tickets_count;
+      dailyMap.set(a.date, day);
+    }
+
+    for (const m of manualEntries) {
+      const d = m.date;
+      if (!dailyMap.has(d)) dailyMap.set(d, blankDay(d));
+      const day = dailyMap.get(d)!;
+      const amount = Number(m.amount_rub) || 0;
+      if (m.kind === 'expense') {
+        day.expense_amount_rub += amount;
+        day.expense_entries.push(m);
+      } else {
+        day.manual_tickets_count += Number(m.tickets_count) || 0;
+        day.manual_amount_rub += amount;
+        day.income_amount_rub += amount;
+        day.total_tickets += Number(m.tickets_count) || 0;
+        day.manual_entries.push(m);
+      }
+    }
+
+    const dailyDynamics = Array.from(dailyMap.values())
+      .map(day => ({
+        ...day,
+        total_amount_rub: day.income_amount_rub,
+        profit_rub: day.income_amount_rub - day.expense_amount_rub
+      }))
+      .sort((a, b) => b.date.localeCompare(a.date));
+
+    let totalRevenue = 0;
+    let totalTickets = 0;
+    let totalAutoAmount = 0;
+    let totalManualAmount = 0;
+    let totalAutoTickets = 0;
+    let totalManualTickets = 0;
+    let totalExpenses = 0;
+
+    for (const day of dailyDynamics) {
+      totalRevenue += day.income_amount_rub;
+      totalTickets += day.total_tickets;
+      totalAutoAmount += day.auto_amount_rub;
+      totalManualAmount += day.manual_amount_rub;
+      totalAutoTickets += day.auto_tickets_count;
+      totalManualTickets += day.manual_tickets_count;
+      totalExpenses += day.expense_amount_rub;
+    }
+
+    const expenseByCategory = db.prepare(`
+      SELECT COALESCE(category, 'Без категории') as category, SUM(amount_rub) as total
+      FROM manual_finances
+      WHERE kind = 'expense' ${manualRange}
+      GROUP BY COALESCE(category, 'Без категории')
+      ORDER BY total DESC
+    `).all(...rangeParams) as any[];
+
+    const categories = db.prepare(`SELECT * FROM finance_categories ORDER BY kind ASC, name ASC`).all() as any[];
+
+    return res.json({
+      summary: {
+        total_revenue: totalRevenue,
+        total_tickets: totalTickets,
+        total_auto_amount: totalAutoAmount,
+        total_manual_amount: totalManualAmount,
+        total_auto_tickets: totalAutoTickets,
+        total_manual_tickets: totalManualTickets,
+        total_expenses: totalExpenses,
+        total_profit: totalRevenue - totalExpenses
+      },
+      categories,
+      expense_by_category: expenseByCategory,
+      daily: dailyDynamics
+    });
+  } catch (err) {
+    console.error('Error fetching daily finances:', err);
+    return res.status(500).json({ error: 'Ошибка получения статистики доходов' });
+  }
+});
+
+adminRouter.get('/finances/categories', (_req, res) => {
+  const categories = db.prepare(`SELECT * FROM finance_categories ORDER BY kind ASC, name ASC`).all();
+  return res.json({ categories });
+});
+
+adminRouter.post('/finances/categories', (req, res) => {
+  const name = String(req.body?.name || '').trim();
+  const kind = req.body?.kind === 'income' ? 'income' : 'expense';
+  if (!name) return res.status(400).json({ error: 'Укажите название категории' });
+  try {
+    const info = db.prepare('INSERT INTO finance_categories (name, kind) VALUES (?, ?)').run(name, kind);
+    const category = db.prepare('SELECT * FROM finance_categories WHERE id = ?').get(info.lastInsertRowid);
+    return res.json({ success: true, category });
+  } catch {
+    return res.status(400).json({ error: 'Такая категория уже есть' });
+  }
+});
+
+adminRouter.delete('/finances/categories/:id', (req, res) => {
+  db.prepare('DELETE FROM finance_categories WHERE id = ?').run(Number(req.params.id));
+  return res.json({ success: true });
+});
+
+adminRouter.post('/finances/manual', (req, res) => {
+  try {
+    const { date, tickets_count, amount_rub, payment_method, description, kind, category } = req.body;
+    if (!date) {
+      return res.status(400).json({ error: 'Дата обязательна' });
+    }
+    const entryKind = kind === 'expense' ? 'expense' : 'income';
+    const tickets = entryKind === 'expense' ? 0 : (Number(tickets_count) || 1);
+    const amount = Number(amount_rub) || 0;
+    if (amount <= 0) {
+      return res.status(400).json({ error: 'Укажите сумму больше нуля' });
+    }
+    const method = (payment_method || (entryKind === 'expense' ? 'Расход' : 'Наличные')).trim();
+    const note = (description || '').trim();
+    const cat = entryKind === 'expense' ? ((category || '').trim() || null) : null;
+
+    const info = db.prepare(`
+      INSERT INTO manual_finances (date, tickets_count, amount_rub, payment_method, description, kind, category)
+      VALUES (?, ?, ?, ?, ?, ?, ?)
+    `).run(date, tickets, amount, method, note, entryKind, cat);
+
+    const inserted = db.prepare('SELECT * FROM manual_finances WHERE id = ?').get(info.lastInsertRowid);
+    return res.json({ success: true, entry: inserted });
+  } catch (err) {
+    console.error('Error creating manual finance entry:', err);
+    return res.status(500).json({ error: 'Ошибка добавления записи о доходе' });
+  }
+});
+
+adminRouter.delete('/finances/manual/:id', (req, res) => {
+  try {
+    const id = Number(req.params.id);
+    if (!id) return res.status(400).json({ error: 'Неверный ID записи' });
+    db.prepare('DELETE FROM manual_finances WHERE id = ?').run(id);
+    return res.json({ success: true });
+  } catch (err) {
+    console.error('Error deleting manual finance entry:', err);
+    return res.status(500).json({ error: 'Ошибка удаления записи' });
+  }
 });
 
 /**
@@ -391,16 +952,59 @@ adminRouter.get('/referrals-stats', (_req, res) => {
  */
 adminRouter.get('/pending-count', (_req, res) => {
   const result = db.prepare(`
-    SELECT count(*) as count FROM bookings WHERE status IN ('pending_verification', 'pending')
+    SELECT
+      (SELECT count(*) FROM bookings WHERE status IN ('pending_verification', 'pending')) as bookings,
+      (SELECT count(*) FROM pack_purchases WHERE status IN ('pending_verification', 'pending')) as packs
   `).get() as any;
-  return res.json({ count: result?.count || 0 });
+  return res.json({
+    count: (result?.bookings || 0) + (result?.packs || 0),
+    bookings: result?.bookings || 0,
+    packs: result?.packs || 0
+  });
 });
 
 /**
  * 9. Advanced Broadcast Builder (Photo/Video + Formatted Text + Audience Filters)
  */
+// Two-step broadcast: upload media once (with progress), get URL; then send a small JSON
+adminRouter.post('/broadcast/upload-media', async (req, res) => {
+  const { mediaBase64, mediaType } = req.body;
+  if (!mediaBase64 || typeof mediaBase64 !== 'string') {
+    return res.status(400).json({ error: 'Файл не получен' });
+  }
+  try {
+    const decoded = decodeDataUrl(mediaBase64);
+    let buffer = decoded.buffer;
+    if (!buffer || buffer.length === 0) {
+      return res.status(400).json({ error: 'Не удалось прочитать файл' });
+    }
+    const isVideo = mediaType === 'video' || decoded.mime.startsWith('video/');
+    const ext = isVideo ? 'mp4' : decoded.mime.includes('png') ? 'png' : decoded.mime.includes('gif') ? 'gif' : 'jpg';
+    if (isVideo) {
+      const { compressWithFfmpeg } = await import('../services/ffmpegService.js');
+      try {
+        buffer = await compressWithFfmpeg(buffer, 'video');
+      } catch (e) {
+        console.error('upload-media compress failed, keeping original:', e);
+      }
+    }
+    const dir = path.join(process.cwd(), 'uploads', 'broadcast');
+    fs.mkdirSync(dir, { recursive: true });
+    const fname = `bc_${Date.now()}_${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    fs.writeFileSync(path.join(dir, fname), buffer);
+    return res.json({
+      success: true,
+      media_url: `/uploads/broadcast/${fname}`,
+      media_type: isVideo ? 'video' : 'photo',
+      size: buffer.length
+    });
+  } catch (e: any) {
+    return res.status(500).json({ error: 'Не удалось обработать файл: ' + (e?.message || String(e)) });
+  }
+});
+
 adminRouter.post('/broadcast', async (req, res) => {
-  const { audience, eventId, folderId, text, mediaBase64, mediaType } = req.body;
+  const { audience, eventId, folderId, text, mediaBase64, mediaUrl, mediaType, saveAsTemplate, templateName, audienceTitle } = req.body;
 
   if (!text || typeof text !== 'string' || text.trim().length < 2) {
     return res.status(400).json({ error: 'Текст рассылки обязателен (от 2 символов)' });
@@ -424,18 +1028,28 @@ adminRouter.post('/broadcast', async (req, res) => {
       break;
     }
     case 'date': {
-      if (!eventId) return res.status(400).json({ error: 'Выберите дату пикника для рассылки' });
+      const eDate = req.body.eventDate || req.body.event_date;
+      let targetEventId = eventId;
+      if (!targetEventId && eDate) {
+        const found = db.prepare('SELECT id FROM events WHERE date = ?').get(eDate) as any;
+        if (found) targetEventId = found.id;
+      }
+      if (!targetEventId) return res.status(400).json({ error: 'Выберите дату пикника для рассылки' });
       const rows = db.prepare(`
         SELECT DISTINCT u.telegram_id 
         FROM bookings b 
         JOIN users u ON b.user_id = u.id 
         WHERE b.event_id = ? AND b.status = 'confirmed' AND u.telegram_id IS NOT NULL
-      `).all(eventId) as any[];
+      `).all(targetEventId) as any[];
       tgIds = rows.map(r => r.telegram_id);
       break;
     }
     case 'folder': {
       if (!folderId) return res.status(400).json({ error: 'Выберите папку для рассылки' });
+      const inFolder = db.prepare('SELECT COUNT(*) AS c FROM folder_members WHERE folder_id = ?').get(Number(folderId)) as any;
+      if (!inFolder || inFolder.c === 0) {
+        return res.status(400).json({ error: 'В выбранной CRM-папке нет участников — добавьте людей в папку или выберите другую аудиторию' });
+      }
       const rows = db.prepare(`
         SELECT DISTINCT u.telegram_id 
         FROM folder_members fm 
@@ -466,6 +1080,28 @@ adminRouter.post('/broadcast', async (req, res) => {
           AND onboarding_completed = 1 
           AND TRIM(COALESCE(requests, '')) != '' 
           AND TRIM(COALESCE(offers, '')) != ''
+          AND full_name != 'Администратор'
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'ambassadors': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users
+        WHERE telegram_id IS NOT NULL
+          AND ready_to_ambassador = 1
+          AND onboarding_completed = 1
+          AND full_name != 'Администратор'
+      `).all() as any[];
+      tgIds = rows.map(r => r.telegram_id);
+      break;
+    }
+    case 'ingame': {
+      const rows = db.prepare(`
+        SELECT telegram_id FROM users
+        WHERE telegram_id IS NOT NULL
+          AND in_discipline_game = 1
+          AND onboarding_completed = 1
           AND full_name != 'Администратор'
       `).all() as any[];
       tgIds = rows.map(r => r.telegram_id);
@@ -503,40 +1139,359 @@ adminRouter.post('/broadcast', async (req, res) => {
     }
   }
 
-  // Deduplicate telegram IDs
-  tgIds = Array.from(new Set(tgIds.filter(Boolean)));
+  // Deduplicate telegram IDs and keep only valid numeric IDs (exclude web_ visitors)
+  tgIds = Array.from(new Set(tgIds.map(id => String(id).trim()).filter(id => id && /^\d+$/.test(id))));
 
   if (tgIds.length === 0) {
-    return res.status(400).json({ error: 'По выбранному фильтру не найдено участников с Telegram' });
+    return res.status(400).json({ error: 'По выбранному фильтру не найдено участников с подключенным Telegram' });
   }
 
-  let mediaBuffer: Buffer | undefined = undefined;
-  if (mediaBase64 && typeof mediaBase64 === 'string') {
-    try {
-      const matches = mediaBase64.match(/^data:([A-Za-z-+\/]+);base64,(.+)$/);
-      if (matches && matches.length === 3) {
-        mediaBuffer = Buffer.from(matches[2], 'base64');
-      } else {
-        mediaBuffer = Buffer.from(mediaBase64, 'base64');
-      }
-    } catch (e) {
-      console.error('Error decoding media buffer for broadcast:', e);
-    }
-  }
+  const audTitle = resolveAudienceTitle(audience, { folderId, audienceTitle });
+  const adminId = (req as any).user?.id || (req.body.adminId ? Number(req.body.adminId) : null);
+  const isTemplateInt = saveAsTemplate ? 1 : 0;
+  const tName = templateName?.trim() || (saveAsTemplate ? text.trim().slice(0, 35) : null);
 
-  const { broadcastToRecipients } = await import('../services/botService.js');
-  const report = await broadcastToRecipients(
-    tgIds,
+  // Insert broadcast history job entry
+  const insertRes = db.prepare(`
+    INSERT INTO broadcast_history (
+      admin_id, audience, audience_title, text, media_type, has_media,
+      total_recipients, sent_count, failed_count, status, is_template, template_name
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0, 'processing', ?, ?)
+  `).run(
+    adminId,
+    audience,
+    audTitle,
     text.trim(),
-    mediaBuffer,
-    mediaType === 'video' ? 'video' : mediaType === 'photo' ? 'photo' : undefined
+    mediaType || null,
+    (mediaBase64 || mediaUrl) ? 1 : 0,
+    tgIds.length,
+    isTemplateInt,
+    tName
   );
 
-  return res.json({ success: true, report });
+  const broadcastId = Number(insertRes.lastInsertRowid);
+
+  // Respond immediately with 200 OK so the HTTP request NEVER times out (fixes 504 Gateway Timeout)
+  res.json({
+    success: true,
+    broadcastId,
+    total: tgIds.length,
+    status: 'processing',
+    message: `Рассылка запущена для ${tgIds.length} получателей в фоновом режиме`
+  });
+
+  // Run broadcast asynchronously in the background
+  (async () => {
+    try {
+      let mediaBuffer: Buffer | undefined = undefined;
+      if (mediaUrl && typeof mediaUrl === 'string' && mediaUrl.startsWith('/uploads/')) {
+        try {
+          const p = path.join(process.cwd(), mediaUrl.replace(/^\/+/, ''));
+          if (fs.existsSync(p)) {
+            mediaBuffer = fs.readFileSync(p);
+          } else {
+            console.error('Broadcast media file missing on disk:', p);
+          }
+        } catch (e) {
+          console.error('Error reading broadcast media file:', e);
+        }
+      } else if (mediaBase64 && typeof mediaBase64 === 'string') {
+        try {
+          mediaBuffer = decodeDataUrl(mediaBase64).buffer;
+
+          if (mediaBuffer && (mediaType === 'photo' || mediaType === 'video')) {
+            const { compressWithFfmpeg } = await import('../services/ffmpegService.js');
+            mediaBuffer = await compressWithFfmpeg(mediaBuffer, mediaType);
+          }
+        } catch (e) {
+          console.error('Error decoding/compressing media buffer for broadcast:', e);
+        }
+      }
+
+      const { broadcastToRecipients } = await import('../services/botService.js');
+      const report = await broadcastToRecipients(
+        tgIds,
+        text.trim(),
+        mediaBuffer,
+        mediaType === 'video' ? 'video' : mediaType === 'photo' ? 'photo' : undefined,
+        (sent, failed) => {
+          try {
+            db.prepare('UPDATE broadcast_history SET sent_count = ?, failed_count = ? WHERE id = ?')
+              .run(sent, failed, broadcastId);
+          } catch {}
+        }
+      );
+
+      db.prepare(`
+        UPDATE broadcast_history 
+        SET sent_count = ?, failed_count = ?, status = 'completed'
+        WHERE id = ?
+      `).run(report.sent, report.failed, broadcastId);
+    } catch (err) {
+      console.error('Async broadcast error on id', broadcastId, err);
+      try {
+        db.prepare("UPDATE broadcast_history SET status = 'failed' WHERE id = ?").run(broadcastId);
+      } catch {}
+    }
+  })();
 });
 
 /**
- * 8. Analytics & Financial Revenue Statistics (Скриншот 3)
+ * 6c. Автопостинг рассылок и архив
+ */
+adminRouter.get('/broadcasts', (req, res) => {
+  const limit = Math.min(Number(req.query.limit) || 60, 200);
+  const rows = db.prepare(`
+    SELECT bh.id, bh.created_at, bh.audience, bh.audience_title, bh.text, bh.media_type,
+           bh.has_media, bh.total_recipients, bh.sent_count, bh.failed_count, bh.status,
+           u.full_name AS admin_name
+    FROM broadcast_history bh
+    LEFT JOIN users u ON u.id = bh.admin_id
+    ORDER BY datetime(bh.created_at) DESC
+    LIMIT ?
+  `).all(limit);
+  return res.json({ broadcasts: rows });
+});
+
+adminRouter.get('/broadcast-schedules', (_req, res) => {
+  const rows = db.prepare(`
+    SELECT id, admin_id, audience, audience_title, event_date, folder_id, text, media_type,
+           (media_path IS NOT NULL) AS has_media, repeat, run_at, next_run_at, status,
+           last_run_at, last_result, created_at
+    FROM broadcast_schedules
+    ORDER BY CASE status WHEN 'active' THEN 0 WHEN 'paused' THEN 1 ELSE 2 END,
+             datetime(created_at) DESC
+    LIMIT 100
+  `).all();
+  return res.json({ schedules: rows });
+});
+
+adminRouter.post('/broadcast-schedules', (req, res) => {
+  const {
+    adminId, audience, audienceTitle, eventDate, folderId, text,
+    mediaBase64, mediaUrl, mediaType, repeat, runAt
+  } = req.body;
+
+  if (!text || String(text).trim().length < 2) {
+    return res.status(400).json({ error: 'Текст рассылки обязателен' });
+  }
+  if (!runAt || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(String(runAt))) {
+    return res.status(400).json({ error: 'Укажите дату и время запуска' });
+  }
+  const rep = ['once', 'daily', 'weekly'].includes(String(repeat)) ? String(repeat) : 'once';
+  const aud = String(audience || 'all');
+
+  const nextRun = mskWallToUtcIso(String(runAt));
+  if (rep === 'once' && new Date(nextRun).getTime() < Date.now() - 60000) {
+    return res.status(400).json({ error: 'Дата запуска уже прошла' });
+  }
+
+  if (aud === 'folder' && folderId) {
+    const inFolder = db.prepare('SELECT COUNT(*) AS c FROM folder_members WHERE folder_id = ?').get(Number(folderId)) as any;
+    if (!inFolder || inFolder.c === 0) {
+      return res.status(400).json({ error: 'В выбранной CRM-папке нет участников — добавьте людей в папку или выберите другую аудиторию' });
+    }
+  }
+  const previewIds = resolveAudienceTgIds(aud, { eventDate: eventDate || null, folderId: folderId || null });
+  if (previewIds.length === 0) {
+    return res.status(400).json({ error: 'По выбранной аудитории сейчас нет получателей с Telegram' });
+  }
+
+  let mediaFilePath: string | null = null;
+  if (mediaUrl && typeof mediaUrl === 'string' && mediaUrl.startsWith('/uploads/')) {
+    const p = path.join(process.cwd(), mediaUrl.replace(/^\/+/, ''));
+    if (fs.existsSync(p)) mediaFilePath = p;
+  }
+
+  const id = createBroadcastSchedule({
+    adminId: adminId ? Number(adminId) : null,
+    audience: aud,
+    audienceTitle: resolveAudienceTitle(aud, { folderId, audienceTitle }),
+    eventDate: eventDate || null,
+    folderId: folderId ? Number(folderId) : null,
+    text: String(text),
+    mediaFilePath,
+    mediaBase64: mediaFilePath ? null : (mediaBase64 || null),
+    mediaType: mediaType === 'video' ? 'video' : mediaType === 'photo' ? 'photo' : null,
+    repeat: rep as any,
+    runAtWall: String(runAt)
+  });
+
+  return res.json({
+    success: true,
+    id,
+    recipients_preview: previewIds.length,
+    next_run_at: nextRun,
+    message: `Задание №${id} создано, получателей: ${previewIds.length}`
+  });
+});
+
+adminRouter.post('/broadcast-schedules/:id/pause', (req, res) => {
+  db.prepare("UPDATE broadcast_schedules SET status = 'paused' WHERE id = ?").run(Number(req.params.id));
+  return res.json({ success: true, message: 'Автопостинг приостановлен' });
+});
+
+adminRouter.post('/broadcast-schedules/:id/resume', (req, res) => {
+  const row = db.prepare('SELECT * FROM broadcast_schedules WHERE id = ?').get(Number(req.params.id)) as any;
+  if (!row) return res.status(404).json({ error: 'Задание не найдено' });
+  // Если окно запуска уже прошло у разового задания — переносим на ближайший час
+  const next = new Date(row.next_run_at).getTime() < Date.now()
+    ? new Date(Date.now() + 3600000).toISOString()
+    : row.next_run_at;
+  db.prepare("UPDATE broadcast_schedules SET status = 'active', next_run_at = ? WHERE id = ?").run(next, row.id);
+  return res.json({ success: true, message: 'Автопостинг возобновлён', next_run_at: next });
+});
+
+adminRouter.delete('/broadcast-schedules/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT media_path FROM broadcast_schedules WHERE id = ?').get(id) as any;
+  db.prepare('DELETE FROM broadcast_schedules WHERE id = ?').run(id);
+  if (row?.media_path) {
+    try { if (fs.existsSync(row.media_path)) fs.unlinkSync(row.media_path); } catch { /* не критично */ }
+  }
+  return res.json({ success: true, message: 'Задание удалено' });
+});
+
+/**
+ * Check single broadcast status (#105)
+ */
+adminRouter.get('/broadcast/status/:id', (req, res) => {
+  const { id } = req.params;
+  const row = db.prepare('SELECT id, total_recipients, sent_count, failed_count, status, created_at FROM broadcast_history WHERE id = ?').get(id) as any;
+  if (!row) {
+    return res.status(404).json({ error: 'Broadcast not found' });
+  }
+  return res.json({
+    id: row.id,
+    total: row.total_recipients,
+    sent: row.sent_count,
+    failed: row.failed_count,
+    status: row.status
+  });
+});
+
+/**
+ * 10. Broadcast History & Templates (Archive, Saved Templates & Search)
+ */
+adminRouter.get('/broadcast/history', (req, res) => {
+  const search = req.query.search ? String(req.query.search).trim() : '';
+  const type = req.query.type ? String(req.query.type) : 'all'; // 'all' | 'templates' | 'archive'
+
+  let query = 'SELECT * FROM broadcast_history WHERE 1=1';
+  const params: any[] = [];
+
+  if (type === 'templates') {
+    query += ' AND is_template = 1';
+  } else if (type === 'archive') {
+    query += ' AND (is_template = 0 OR is_template IS NULL)';
+  }
+
+  if (search) {
+    query += ' AND (text LIKE ? OR template_name LIKE ? OR audience_title LIKE ?)';
+    const pattern = `%${search}%`;
+    params.push(pattern, pattern, pattern);
+  }
+
+  query += ' ORDER BY created_at DESC LIMIT 100';
+  const history = db.prepare(query).all(...params);
+  return res.json({ history });
+});
+
+/**
+ * Delete a Saved Broadcast Template
+ */
+adminRouter.delete('/broadcast/templates/:id', (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM broadcast_history WHERE id = ? AND is_template = 1').run(id);
+  return res.json({ success: true });
+});
+
+/**
+ * Delete an Entry from Broadcast History Archive
+ */
+adminRouter.delete('/broadcast/history/:id', (req, res) => {
+  const id = Number(req.params.id);
+  db.prepare('DELETE FROM broadcast_history WHERE id = ?').run(id);
+  return res.json({ success: true });
+});
+
+/**
+ * Check Live Status of a Broadcast
+ */
+adminRouter.get('/broadcast/status/:id', (req, res) => {
+  const id = Number(req.params.id);
+  const item = db.prepare('SELECT * FROM broadcast_history WHERE id = ?').get(id) as any;
+  if (!item) return res.status(404).json({ error: 'Broadcast not found' });
+  return res.json({
+    id: item.id,
+    total: item.total_recipients,
+    sent: item.sent_count,
+    failed: item.failed_count,
+    status: item.status
+  });
+});
+
+/**
+ * Push notification to users who do not have an avatar
+ */
+adminRouter.post('/push-missing-avatars', async (req, res) => {
+  const usersWithoutAvatar = db.prepare(`
+    SELECT id, telegram_id, full_name, first_name 
+    FROM users 
+    WHERE telegram_id IS NOT NULL 
+      AND (avatar_url IS NULL OR TRIM(avatar_url) = '' OR avatar_url LIKE '%placeholder%')
+  `).all() as any[];
+
+  const { broadcastToRecipients } = await import('../services/botService.js');
+  const tgIds = usersWithoutAvatar.map(u => String(u.telegram_id));
+
+  const text =
+    `📸 <b>Пожалуйста, добавьте фото профиля!</b>\n\n` +
+    `В сообществе «Пикники Сочи» важно видеть друг друга в лицо для комфортного нетворкинга и доверия между резидентами.\n\n` +
+    `👉 Откройте приложение и загрузите ваше фото в профиле, чтобы открывать контакты других участников.`;
+
+  broadcastToRecipients(tgIds, text).catch(e => console.error('Push missing avatars error:', e));
+
+  return res.json({
+    success: true,
+    recipientsCount: tgIds.length,
+    message: `Запущена отправка уведомлений для ${tgIds.length} пользователей без фото`
+  });
+});
+
+/**
+ * List groups where bot is added
+ */
+adminRouter.get('/bot-groups', (req, res) => {
+  try {
+    const groups = db.prepare('SELECT * FROM bot_groups ORDER BY updated_at DESC').all();
+    return res.json({ groups });
+  } catch (err: any) {
+    return res.status(500).json({ error: err?.message, groups: [] });
+  }
+});
+
+/**
+ * Push full task checklist report directly into a Telegram group / topic
+ */
+adminRouter.post('/push-group-report', async (req, res) => {
+  try {
+    const { chatId, threadId, text } = req.body;
+    const { sendGroupReport } = await import('../services/botService.js');
+    const result = await sendGroupReport(chatId, threadId, text);
+    return res.json({
+      success: true,
+      messageId: result.message_id,
+      chat: result.chat
+    });
+  } catch (err: any) {
+    console.error('Failed to send group report:', err);
+    return res.status(500).json({ error: err?.message || 'Failed to send report' });
+  }
+});
+
+/**
+ * 11. Analytics & Financial Revenue Statistics (Chronologically Sorted Timeline)
  */
 adminRouter.get('/analytics', (req, res) => {
   const period = String(req.query.period || '7days');
@@ -544,39 +1499,74 @@ adminRouter.get('/analytics', (req, res) => {
   let timeConditionBookings = '';
   let timeConditionVisits = '';
   let timeConditionUsers = '';
-  let groupBy = '%Y-%m-%d';
+  let timeConditionManual = '';
   let chartFormat = 'daily';
+
+  // Define date sequence to ensure 100% strict chronological timeline
+  interface SlotItem {
+    key: string;
+    label: string;
+    views: number;
+    revenue: number;
+  }
+  const slotList: SlotItem[] = [];
+
+  const now = new Date();
 
   if (period === 'today') {
     timeConditionBookings = `AND date(b.created_at) = date('now', 'localtime')`;
     timeConditionVisits = `WHERE date(created_at) = date('now', 'localtime')`;
     timeConditionUsers = `WHERE date(created_at) = date('now', 'localtime')`;
-    groupBy = '%H:00';
+    timeConditionManual = `WHERE date = date('now', 'localtime')`;
     chartFormat = 'hourly';
+    for (let h = 0; h < 24; h += 2) {
+      const hh = String(h).padStart(2, '0');
+      slotList.push({ key: `${hh}:00`, label: `${hh}:00`, views: 0, revenue: 0 });
+    }
   } else if (period === 'yesterday') {
     timeConditionBookings = `AND date(b.created_at) = date('now', '-1 day', 'localtime')`;
     timeConditionVisits = `WHERE date(created_at) = date('now', '-1 day', 'localtime')`;
     timeConditionUsers = `WHERE date(created_at) = date('now', '-1 day', 'localtime')`;
-    groupBy = '%H:00';
+    timeConditionManual = `WHERE date = date('now', '-1 day', 'localtime')`;
     chartFormat = 'hourly';
+    for (let h = 0; h < 24; h += 2) {
+      const hh = String(h).padStart(2, '0');
+      slotList.push({ key: `${hh}:00`, label: `${hh}:00`, views: 0, revenue: 0 });
+    }
   } else if (period === '7days') {
     timeConditionBookings = `AND date(b.created_at) >= date('now', '-7 days', 'localtime')`;
     timeConditionVisits = `WHERE date(created_at) >= date('now', '-7 days', 'localtime')`;
     timeConditionUsers = `WHERE date(created_at) >= date('now', '-7 days', 'localtime')`;
-    groupBy = '%d.%m';
+    timeConditionManual = `WHERE date >= date('now', '-7 days', 'localtime')`;
     chartFormat = 'daily';
+    for (let i = 6; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      slotList.push({ key: `${yyyy}-${mm}-${dd}`, label: `${dd}.${mm}`, views: 0, revenue: 0 });
+    }
   } else if (period === '30days') {
     timeConditionBookings = `AND date(b.created_at) >= date('now', '-30 days', 'localtime')`;
     timeConditionVisits = `WHERE date(created_at) >= date('now', '-30 days', 'localtime')`;
     timeConditionUsers = `WHERE date(created_at) >= date('now', '-30 days', 'localtime')`;
-    groupBy = '%d.%m';
+    timeConditionManual = `WHERE date >= date('now', '-30 days', 'localtime')`;
     chartFormat = 'daily';
+    for (let i = 29; i >= 0; i--) {
+      const d = new Date(now);
+      d.setDate(d.getDate() - i);
+      const yyyy = d.getFullYear();
+      const mm = String(d.getMonth() + 1).padStart(2, '0');
+      const dd = String(d.getDate()).padStart(2, '0');
+      slotList.push({ key: `${yyyy}-${mm}-${dd}`, label: `${dd}.${mm}`, views: 0, revenue: 0 });
+    }
   } else {
     // 'all'
     timeConditionBookings = '';
     timeConditionVisits = '';
     timeConditionUsers = '';
-    groupBy = '%Y-%m';
+    timeConditionManual = 'WHERE 1=1';
     chartFormat = 'monthly';
   }
 
@@ -607,65 +1597,220 @@ adminRouter.get('/analytics', (req, res) => {
     ${timeConditionUsers}
   `).get() as any;
 
-  // Visits timeline for chart
-  const visitsTimeline = db.prepare(`
-    SELECT strftime('${groupBy}', created_at, 'localtime') as time_slot, count(*) as views
-    FROM app_visits
-    ${timeConditionVisits}
-    GROUP BY time_slot
-    ORDER BY created_at ASC
-  `).all() as any[];
+  // Забранные лотерейные билеты: за текущий день и за текущую неделю (с понедельника)
+  const raffleTicketsRow = db.prepare(`
+    SELECT
+      COUNT(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN 1 END) as today,
+      COUNT(CASE WHEN date(created_at, 'localtime') >= date('now', 'localtime', 'weekday 0', '-6 days') THEN 1 END) as week,
+      COUNT(*) as total
+    FROM raffle_vip_tickets
+  `).get() as any;
 
-  // Bookings timeline for chart
-  const bookingsTimeline = db.prepare(`
-    SELECT 
-      strftime('${groupBy}', b.created_at, 'localtime') as time_slot,
-      SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(b.amount_rub, COALESCE(b.ticket_count, 1) * COALESCE(e.price_rub, 990)) ELSE 0 END) as revenue_rub
+  // Универсальный фильтр по выбранному периоду (для билетов и анкет-резидентов)
+  const relExpr =
+    period === 'today' ? "= date('now', 'localtime')"
+    : period === 'yesterday' ? "= date('now', '-1 day', 'localtime')"
+    : period === '7days' ? ">= date('now', '-7 days', 'localtime')"
+    : period === '30days' ? ">= date('now', '-30 days', 'localtime')"
+    : '';
+  // Билеты ровно за выбранный период (раньше всегда показывалось «за неделю»)
+  const rafflePeriodRow = db.prepare(`
+    SELECT COUNT(*) as c FROM raffle_vip_tickets
+    ${relExpr ? `WHERE date(created_at, 'localtime') ${relExpr}` : ''}
+  `).get() as any;
+  // Анкеты-резиденты (завершившие onboarding): за период и всего
+  const residentsRow = db.prepare(`
+    SELECT
+      COUNT(*) as total,
+      COUNT(CASE WHEN ${relExpr ? `date(created_at, 'localtime') ${relExpr}` : '1=1'} THEN 1 END) as period,
+      COUNT(CASE WHEN date(created_at, 'localtime') = date('now', 'localtime') THEN 1 END) as today,
+      COUNT(CASE WHEN date(created_at, 'localtime') >= date('now', 'localtime', '-6 days') THEN 1 END) as week
+    FROM users WHERE onboarding_completed = 1
+  `).get() as any;
+
+  // Manual income entries within the selected period (added to revenue & tickets)
+  const manualRow = db.prepare(`
+    SELECT
+      COALESCE(SUM(amount_rub), 0) as manual_rub,
+      COALESCE(SUM(COALESCE(tickets_count, 1)), 0) as manual_tickets
+    FROM manual_finances
+    ${timeConditionManual}
+  `).get() as any;
+
+  // Оплата баллами с рефералов (1000 бонусов) и бесплатные проходки победителей
+  const bonusPaidRow = db.prepare(`
+    SELECT
+      COUNT(CASE WHEN b.payment_method = 'bonus_1000' THEN 1 END) as bonus_bookings,
+      COALESCE(SUM(CASE WHEN b.payment_method = 'bonus_1000' THEN COALESCE(b.ticket_count, 1) ELSE 0 END), 0) as bonus_tickets,
+      COUNT(CASE WHEN b.payment_method = 'raffle_winner' THEN 1 END) as free_pass_bookings
     FROM bookings b
-    JOIN events e ON b.event_id = e.id
     WHERE b.status = 'confirmed' ${timeConditionBookings}
-    GROUP BY time_slot
-    ORDER BY b.created_at ASC
-  `).all() as any[];
+  `).get() as any;
 
-  const timeMap = new Map<string, { label: string; views: number; revenue: number }>();
-  for (const v of visitsTimeline) {
-    if (v.time_slot) {
-      timeMap.set(v.time_slot, { label: v.time_slot, views: v.views || 0, revenue: 0 });
-    }
-  }
-  for (const b of bookingsTimeline) {
-    if (b.time_slot) {
-      const existing = timeMap.get(b.time_slot) || { label: b.time_slot, views: 0, revenue: 0 };
-      existing.revenue = b.revenue_rub || 0;
-      timeMap.set(b.time_slot, existing);
-    }
-  }
+  const bonusPaidList = db.prepare(`
+    SELECT
+      b.id, b.user_id, u.full_name, u.username, b.payment_method,
+      COALESCE(b.ticket_count, 1) as ticket_count,
+      e.date as event_date, b.created_at
+    FROM bookings b
+    JOIN users u ON u.id = b.user_id
+    LEFT JOIN events e ON e.id = b.event_id
+    WHERE b.status = 'confirmed'
+      AND b.payment_method IN ('bonus_1000', 'raffle_winner')
+      ${timeConditionBookings}
+    ORDER BY b.created_at DESC
+    LIMIT 50
+  `).all() as any;
 
-  // If chartData is empty, generate baseline empty slots so graph renders nicely
-  let chartData = Array.from(timeMap.values());
-  if (chartData.length === 0) {
-    if (period === 'today' || period === 'yesterday') {
-      chartData = ['09:00', '12:00', '15:00', '18:00', '21:00'].map(t => ({ label: t, views: 0, revenue: 0 }));
-    } else {
-      chartData = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'].map(d => ({ label: d, views: 0, revenue: 0 }));
+  let chartData: SlotItem[] = [];
+
+  if (period === 'all') {
+    const visitsTimeline = db.prepare(`
+      SELECT strftime('%Y-%m', created_at, 'localtime') as slot_key, count(*) as views
+      FROM app_visits
+      GROUP BY slot_key
+      ORDER BY slot_key ASC
+    `).all() as any[];
+
+    const bookingsTimeline = db.prepare(`
+      SELECT 
+        strftime('%Y-%m', b.created_at, 'localtime') as slot_key,
+        SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(b.amount_rub, COALESCE(b.ticket_count, 1) * COALESCE(e.price_rub, 990)) ELSE 0 END) as revenue_rub
+      FROM bookings b
+      JOIN events e ON b.event_id = e.id
+      WHERE b.status = 'confirmed'
+      GROUP BY slot_key
+      ORDER BY slot_key ASC
+    `).all() as any[];
+
+    const map = new Map<string, SlotItem>();
+    for (const v of visitsTimeline) {
+      if (v.slot_key) {
+        map.set(v.slot_key, { key: v.slot_key, label: v.slot_key, views: v.views || 0, revenue: 0 });
+      }
     }
+    for (const b of bookingsTimeline) {
+      if (b.slot_key) {
+        const item = map.get(b.slot_key) || { key: b.slot_key, label: b.slot_key, views: 0, revenue: 0 };
+        item.revenue = b.revenue_rub || 0;
+        map.set(b.slot_key, item);
+      }
+    }
+    chartData = Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+  } else if (period === 'today' || period === 'yesterday') {
+    const visitsTimeline = db.prepare(`
+      SELECT strftime('%H:00', created_at, 'localtime') as slot_key, count(*) as views
+      FROM app_visits
+      ${timeConditionVisits}
+      GROUP BY slot_key
+    `).all() as any[];
+
+    const bookingsTimeline = db.prepare(`
+      SELECT 
+        strftime('%H:00', b.created_at, 'localtime') as slot_key,
+        SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(b.amount_rub, COALESCE(b.ticket_count, 1) * COALESCE(e.price_rub, 990)) ELSE 0 END) as revenue_rub
+      FROM bookings b
+      JOIN events e ON b.event_id = e.id
+      WHERE b.status = 'confirmed' ${timeConditionBookings}
+      GROUP BY slot_key
+    `).all() as any[];
+
+    const vMap = new Map(visitsTimeline.map(v => [v.slot_key, v.views]));
+    const bMap = new Map(bookingsTimeline.map(b => [b.slot_key, b.revenue_rub]));
+
+    for (const slot of slotList) {
+      slot.views = vMap.get(slot.key) || 0;
+      slot.revenue = bMap.get(slot.key) || 0;
+    }
+    chartData = slotList;
+  } else {
+    // 7days or 30days: Group by strict ISO date YYYY-MM-DD
+    const visitsTimeline = db.prepare(`
+      SELECT strftime('%Y-%m-%d', created_at, 'localtime') as slot_key, count(*) as views
+      FROM app_visits
+      ${timeConditionVisits}
+      GROUP BY slot_key
+    `).all() as any[];
+
+    const bookingsTimeline = db.prepare(`
+      SELECT 
+        strftime('%Y-%m-%d', b.created_at, 'localtime') as slot_key,
+        SUM(CASE WHEN b.payment_method = 'sbp' THEN COALESCE(b.amount_rub, COALESCE(b.ticket_count, 1) * COALESCE(e.price_rub, 990)) ELSE 0 END) as revenue_rub
+      FROM bookings b
+      JOIN events e ON b.event_id = e.id
+      WHERE b.status = 'confirmed' ${timeConditionBookings}
+      GROUP BY slot_key
+    `).all() as any[];
+
+    const vMap = new Map(visitsTimeline.map(v => [v.slot_key, v.views]));
+    const bMap = new Map(bookingsTimeline.map(b => [b.slot_key, b.revenue_rub]));
+
+    for (const slot of slotList) {
+      slot.views = vMap.get(slot.key) || 0;
+      slot.revenue = bMap.get(slot.key) || 0;
+    }
+    chartData = slotList;
   }
 
   const totalVisits = visitsRow?.total_visits || 0;
-  const totalBookings = revenueRow?.total_bookings || 0;
-  const conversionRate = totalVisits > 0 ? Math.round((totalBookings / totalVisits) * 1000) / 10 : 0;
+  const autoRevenueRub = revenueRow?.total_rub || 0;
+  const manualRevenueRub = manualRow?.manual_rub || 0;
+  const manualTickets = manualRow?.manual_tickets || 0;
+  const revenueRub = autoRevenueRub + manualRevenueRub;
+  const totalBookings = (revenueRow?.total_bookings || 0) + manualTickets;
+  const uniqueVisitors = visitsRow?.unique_visitors || visitsRow?.unique_users || 0;
+  const newUsers = newUsersRow?.new_users || 0;
+  const rate = (part: number, whole: number) => whole > 0 ? Math.round((part / whole) * 1000) / 10 : 0;
+  const conversionRate = rate(totalBookings, totalVisits);
+  const uniqueVisitRate = rate(uniqueVisitors, totalVisits);
+  const signupRate = rate(newUsers, totalVisits);
+  const avgCheckRub = totalBookings > 0 ? Math.round(revenueRub / totalBookings) : 0;
+
+  // Task 173: Number of users who shared referral link & number of users who blocked the bot
+  const sharedRow = db.prepare(`
+    SELECT count(DISTINCT u.id) as count
+    FROM users u
+    WHERE COALESCE(u.share_count, 0) > 0
+       OR u.id IN (SELECT DISTINCT referred_by_id FROM users WHERE referred_by_id IS NOT NULL)
+  `).get() as any;
+
+  const blockedRow = db.prepare(`
+    SELECT count(*) as count
+    FROM users
+    WHERE is_bot_blocked = 1
+  `).get() as any;
 
   return res.json({
     period,
     chartFormat,
-    revenueRub: revenueRow?.total_rub || 0,
+    revenueRub,
+    autoRevenueRub,
+    manualRevenueRub,
+    manualTickets,
     revenuePnc: revenueRow?.total_pnc || 0,
+    bonusPaidBookings: bonusPaidRow?.bonus_bookings || 0,
+    bonusPaidTickets: bonusPaidRow?.bonus_tickets || 0,
+    bonusPncSpent: (bonusPaidRow?.bonus_tickets || 0) * 1000,
+    freePassBookings: bonusPaidRow?.free_pass_bookings || 0,
+    bonusPaidList,
     totalBookings,
     totalVisits,
-    uniqueVisitors: visitsRow?.unique_visitors || visitsRow?.unique_users || 0,
-    newUsers: newUsersRow?.new_users || 0,
+    uniqueVisitors,
+    newUsers,
+    raffleTicketsToday: raffleTicketsRow?.today || 0,
+    raffleTicketsWeek: raffleTicketsRow?.week || 0,
+    raffleTicketsTotal: raffleTicketsRow?.total || 0,
+    raffleTicketsPeriod: rafflePeriodRow?.c || 0,
+    residentsPeriod: residentsRow?.period || 0,
+    residentsToday: residentsRow?.today || 0,
+    residentsWeek: residentsRow?.week || 0,
+    residentsTotal: residentsRow?.total || 0,
+    sharedUsersCount: sharedRow?.count || 0,
+    blockedUsersCount: blockedRow?.count || 0,
     conversionRate,
+    uniqueVisitRate,
+    signupRate,
+    avgCheckRub,
     chartData
   });
 });
